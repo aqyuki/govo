@@ -26,34 +26,78 @@ type protectedType struct {
 //
 //declscope:shared // state holds it
 type protectedTypes struct {
-	// local holds the protected types declared in this package.
+	// byFile holds the protected types declared in each file.
+	byFile map[*ast.File][]*protectedType
+	// comments holds //govo:protect comments attached to a type declaration.
+	comments map[*ast.Comment]bool
+	// pkg is the package being analyzed.
+	//
+	//declscope:private
+	pkg *types.Package
+	// importsFact reports whether the package that declares a type exported
+	// a protectedFact for it.
+	//
+	//declscope:private
+	importsFact func(*types.TypeName) bool
+	// local holds the protected types declared in pkg.
 	//
 	//declscope:private
 	local map[*types.TypeName]*protectedType
-	// byFile holds the protected types declared in each file.
-	//
-	//declscope:private
-	byFile map[*ast.File][]*protectedType
-	// imported caches fact lookups; a nil value records a type that is not protected.
+	// imported caches importsFact; a nil value records a type that is not protected.
 	//
 	//declscope:private
 	imported map[*types.TypeName]*protectedType
-	// comments holds //govo:protect comments attached to a type declaration.
-	//
-	//declscope:private
-	comments map[*ast.Comment]bool
 }
 
-// newProtectedTypes returns an empty protectedTypes.
+// newProtectedTypes returns a protectedTypes for pkg that holds no types of
+// pkg yet and finds those of other packages with importsFact.
 //
 //declscope:shared // analyzer.go creates the protectedTypes of each pass
-func newProtectedTypes() protectedTypes {
+func newProtectedTypes(pkg *types.Package, importsFact func(*types.TypeName) bool) protectedTypes {
 	return protectedTypes{
-		local:    make(map[*types.TypeName]*protectedType),
-		byFile:   make(map[*ast.File][]*protectedType),
-		imported: make(map[*types.TypeName]*protectedType),
-		comments: make(map[*ast.Comment]bool),
+		byFile:      make(map[*ast.File][]*protectedType),
+		comments:    make(map[*ast.Comment]bool),
+		pkg:         pkg,
+		importsFact: importsFact,
+		local:       make(map[*types.TypeName]*protectedType),
+		imported:    make(map[*types.TypeName]*protectedType),
 	}
+}
+
+// lookup returns the protected type that t names, or nil.
+//
+//declscope:shared // every check asks it whether a type is protected
+func (ts protectedTypes) lookup(t types.Type) *protectedType {
+	if t == nil {
+		return nil
+	}
+
+	name, ok := types.Unalias(t).(*types.Named)
+	if !ok {
+		return nil
+	}
+
+	obj := name.Obj()
+	if p := ts.local[obj]; p != nil {
+		return p
+	}
+
+	if obj.Pkg() == nil || obj.Pkg() == ts.pkg {
+		return nil
+	}
+
+	if p, ok := ts.imported[obj]; ok {
+		return p
+	}
+
+	var p *protectedType
+	if ts.importsFact(obj) {
+		p = &protectedType{name: obj}
+	}
+
+	ts.imported[obj] = p
+
+	return p
 }
 
 // collectProtect records the protected types that f declares, and exports a
@@ -117,13 +161,13 @@ func (s *state) markProtect(group *ast.CommentGroup) bool {
 	protect := false
 
 	for _, c := range group.List {
-		command, args, _, ok := parseDirective(c.Text)
-		if !ok || command != directiveProtect {
+		d, ok := parseDirective(c.Text)
+		if !ok || d.command != directiveProtect {
 			continue
 		}
 
 		s.protects.comments[c] = true
-		protect = protect || args == ""
+		protect = protect || d.args == ""
 	}
 
 	return protect
@@ -138,55 +182,4 @@ func protectableUnderlying(t types.Type) bool {
 	}
 
 	return false
-}
-
-// protected returns the protected type that t names, or nil.
-//
-//declscope:shared // every check asks it whether a type is protected
-func (s *state) protected(t types.Type) *protectedType {
-	if t == nil {
-		return nil
-	}
-
-	name, ok := types.Unalias(t).(*types.Named)
-	if !ok {
-		return nil
-	}
-
-	obj := name.Obj()
-	if p := s.protects.local[obj]; p != nil {
-		return p
-	}
-
-	if obj.Pkg() == nil || obj.Pkg() == s.pass.Pkg {
-		return nil
-	}
-
-	if p, ok := s.protects.imported[obj]; ok {
-		return p
-	}
-
-	var p *protectedType
-	if s.pass.ImportObjectFact(obj, new(protectedFact)) {
-		p = &protectedType{name: obj}
-	}
-
-	s.protects.imported[obj] = p
-
-	return p
-}
-
-// protectAttached reports whether comment is a //govo:protect directive
-// attached to a type declaration.
-//
-//declscope:shared // directive.go reports protect directives attached to nothing
-func (s *state) protectAttached(comment *ast.Comment) bool {
-	return s.protects.comments[comment]
-}
-
-// protectedIn returns the protected types declared in f.
-//
-//declscope:shared // directive.go resolves the type names of markers in it
-func (s *state) protectedIn(f *ast.File) []*protectedType {
-	return s.protects.byFile[f]
 }

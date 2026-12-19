@@ -6,7 +6,6 @@
 package analyzer
 
 import (
-	"fmt"
 	"go/ast"
 	"go/token"
 	"go/types"
@@ -28,9 +27,8 @@ var Analyzer = newAnalyzer()
 //declscope:shared // every check reports under these IDs
 const (
 	ruleConstruction = "GOV001"
-	//declscope:private
-	ruleExtraction = "GOV002"
-	ruleOperation  = "GOV003"
+	ruleExtraction   = "GOV002"
+	ruleOperation    = "GOV003"
 
 	ruleInvalidDirective   = "GOVD001"
 	ruleUnusedIgnore       = "GOVD002"
@@ -66,32 +64,46 @@ type state struct {
 	pass     *analysis.Pass
 	config   Config
 	protects protectedTypes
-	// grants holds the protected types that valid factory, converter, op,
-	// and scalar directives permit each function to construct, extract, or
-	// scale.
-	grants  map[*ast.FuncDecl]*grant
-	ignores ignoreList
-	current *ast.File
-	// grant is the permission of the function declaration being analyzed,
-	// or nil outside a marked function.
-	grant *grant
-	// inConst is set while a const declaration is analyzed.
-	inConst bool
+	ignores  ignoreList
 	//declscope:private
 	files map[*ast.File]*fileInfo
 	//declscope:private
 	issues []issue
 }
 
-// grant records the protected types that a marked function may construct
-// (factory or op) or extract (converter or op) with direct conversions, and
-// those that it may scale by untyped constants (scalar).
+// checker checks a piece of code. It is a value that depends on the types
+// and permissions of that code but not on the analysis pass, so the code
+// nested in a function literal or a const declaration is checked with a
+// changed copy.
 //
-//declscope:shared // directive.go grants it and the checks consult it
-type grant struct {
-	construct map[*protectedType]bool
-	extract   map[*protectedType]bool
-	scale     map[*protectedType]bool
+//declscope:shared // the methods of every check are declared on it
+type checker struct {
+	info     *types.Info
+	protects protectedTypes
+	// issue records a diagnostic in file.
+	issue func(pos token.Pos, rule, message string)
+	file  *ast.File
+	// granted is the permission of the enclosing function declaration.
+	granted permissionGrant
+	// inConst is set in a const declaration.
+	inConst bool
+	// signature is that of the innermost enclosing function, or nil outside
+	// functions.
+	signature *types.Signature
+}
+
+// permission returns what the code being checked may do with p directly:
+// what the directives of its function grant, and construction in a const
+// declaration in the file that declares p.
+//
+//declscope:shared // the checks consult it
+func (c checker) permission(p *protectedType) permission {
+	granted := c.granted[p]
+	if c.inConst && p.file == c.file {
+		granted |= permissionConstruct
+	}
+
+	return granted
 }
 
 // issue is a diagnostic waiting for ignore directives to be applied.
@@ -125,11 +137,12 @@ func run(pass *analysis.Pass) (any, error) {
 	}
 
 	s := &state{
-		pass:     pass,
-		config:   config,
-		files:    make(map[*ast.File]*fileInfo),
-		protects: newProtectedTypes(),
-		grants:   make(map[*ast.FuncDecl]*grant),
+		pass:   pass,
+		config: config,
+		files:  make(map[*ast.File]*fileInfo),
+		protects: newProtectedTypes(pass.Pkg, func(name *types.TypeName) bool {
+			return pass.ImportObjectFact(name, new(protectedFact))
+		}),
 	}
 
 	// The children of the root are the files, in the order of pass.Files.
@@ -145,14 +158,19 @@ func run(pass *analysis.Pass) (any, error) {
 	}
 
 	for _, f := range pass.Files {
-		s.current = f
-		s.collectDirectives(f)
+		grants := s.collectDirectives(f)
 
 		if s.skipFile(f) {
 			continue
 		}
 
-		s.walkFile(s.files[f].cursor)
+		c := checker{
+			info:     pass.TypesInfo,
+			protects: s.protects,
+			issue:    func(pos token.Pos, rule, message string) { s.issue(pos, rule, message, f) },
+			file:     f,
+		}
+		c.walkFile(s.files[f].cursor, grants)
 	}
 
 	s.reportIssues()
@@ -240,37 +258,6 @@ func (s *state) skipFile(f *ast.File) bool {
 	return !s.config.Tests && strings.HasSuffix(info.name, "_test.go")
 }
 
-// mayConstruct reports whether the code being analyzed may construct p
-// directly: in a function marked as a factory of p, or in a const
-// declaration in the file that declares p.
-//
-//declscope:shared // the conversion checks consult it
-func (s *state) mayConstruct(p *protectedType) bool {
-	if p.file != s.current {
-		return false
-	}
-
-	return s.inConst || s.grant != nil && s.grant.construct[p]
-}
-
-// mayExtract reports whether the code being analyzed may extract the
-// underlying representation of p directly: in a function marked as a
-// converter of p.
-//
-//declscope:shared // the conversion checks consult it
-func (s *state) mayExtract(p *protectedType) bool {
-	return p.file == s.current && s.grant != nil && s.grant.extract[p]
-}
-
-// mayScale reports whether the code being analyzed may multiply or divide a
-// value of p by an untyped constant: in a function with a scalar directive
-// for p.
-//
-//declscope:shared // operation.go consults it for scaled operands
-func (s *state) mayScale(p *protectedType) bool {
-	return p.file == s.current && s.grant != nil && s.grant.scale[p]
-}
-
 // fileCursor returns the cursor of f in the inspector of the pass.
 //
 //declscope:shared // ignore.go finds the target of an ignore directive in it
@@ -302,22 +289,6 @@ func (s *state) source(f *ast.File) ([]byte, error) {
 //declscope:shared // every check records its diagnostics through it
 func (s *state) issue(pos token.Pos, rule, msg string, f *ast.File) {
 	s.issues = append(s.issues, issue{pos: pos, rule: rule, message: msg, file: f})
-}
-
-// constructionIssue reports a construction of the protected type t outside
-// its factories and points to the marker that permits it.
-//
-//declscope:shared // conversions and composite literals construct values
-func (s *state) constructionIssue(pos token.Pos, kind string, t types.Type) {
-	s.issue(pos, ruleConstruction, fmt.Sprintf("%s construction of protected type %s; use a //govo:%s function", kind, typeString(t), directiveFactory), s.current)
-}
-
-// extractionIssue reports an extraction from the protected type t outside
-// its converters and points to the marker that permits it.
-//
-//declscope:shared // conversion.go reports extractions
-func (s *state) extractionIssue(pos token.Pos, kind string, t types.Type) {
-	s.issue(pos, ruleExtraction, fmt.Sprintf("%s extraction from protected type %s; use a //govo:%s function", kind, typeString(t), directiveConverter), s.current)
 }
 
 // typeString returns the protected type t as diagnostics name it: the type

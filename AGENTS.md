@@ -10,10 +10,12 @@ govo is a linter that checks direct construction, extraction of internal represe
 - `cmd/govo/main.go`: Execution through `singlechecker` and application of build tags.
 - `cmd/govo/arg.go`: Defaulting to `./...` when no arguments are provided, validation of package arguments, and identification of the vettool protocol.
 - `cmd/govo/usage.go`: govo's own help, which replaces the analysis driver's. Keep it consistent with the flags accepted in `arg.go` and the CLI section of `README.md`.
-- `internal/analyzer/analyzer.go`: The `Analyzer`, the analysis state shared by the other files, selection of analysis targets, and reporting. It is the package's declscope core.
+- `internal/analyzer/analyzer.go`: The `Analyzer`, the state of a pass, the `checker` that every check is a method of, selection of analysis targets, and reporting. It is the package's declscope core. Keep `checker` independent of `analysis.Pass`, and change its context by copying it.
 - `internal/analyzer/protect.go`: Collection and lookup of protected types, and cross-package object facts.
+- `internal/analyzer/permission.go`: The set of direct uses (construct, extract, scale) that a function may make of each protected type.
+- `internal/analyzer/crossing.go`: The crossings of protected type boundaries that a conversion makes, and the report of the first one without permission (`GOV001` or `GOV002`).
 - `internal/analyzer/walk.go`: The AST walk that finds construction, conversions, and operations and hands each to its check.
-- `internal/analyzer/conversion.go`: Checks of explicit and implicit conversions (`GOV001` and `GOV002`), including conversions that share storage and untyped values converted to a protected type.
+- `internal/analyzer/conversion.go`: Lists the crossings of explicit and implicit conversions, including conversions that share storage, in the order they are reported, and checks untyped values converted to a protected type.
 - `internal/analyzer/operation.go`: Checks of operations and comparisons with untyped constants (`GOV003`), including scaling.
 - `internal/analyzer/untyped.go`: Detection of untyped expressions from their syntax.
 - `internal/analyzer/builtin.go`: Recognition of built-in calls.

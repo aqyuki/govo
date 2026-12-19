@@ -28,11 +28,11 @@ func builtinCopiesElements(builtin *types.Builtin, c *ast.CallExpr, i int) bool 
 	return false
 }
 
-// builtin returns the built-in function that fun denotes, if any, including
+// builtinOf returns the built-in function that fun denotes, if any, including
 // those of package unsafe.
 //
 //declscope:shared // walk.go and untyped.go recognize built-in calls with it
-func (s *state) builtin(fun ast.Expr) *types.Builtin {
+func builtinOf(info *types.Info, fun ast.Expr) *types.Builtin {
 	var id *ast.Ident
 
 	switch f := ast.Unparen(fun).(type) {
@@ -44,7 +44,7 @@ func (s *state) builtin(fun ast.Expr) *types.Builtin {
 		return nil
 	}
 
-	builtin, _ := s.pass.TypesInfo.Uses[id].(*types.Builtin)
+	builtin, _ := info.Uses[id].(*types.Builtin)
 
 	return builtin
 }

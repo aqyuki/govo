@@ -26,145 +26,129 @@ var walkedNodes = []ast.Node{
 }
 
 // walkFile checks the declarations of the file at file, each with the
-// permission that its markers grant.
+// permission that grants holds for it.
 //
 //declscope:shared // analyzer.go runs it for each file
-func (s *state) walkFile(file inspector.Cursor) {
+func (c checker) walkFile(file inspector.Cursor, grants map[*ast.FuncDecl]permissionGrant) {
 	for decl := range file.Children() {
-		if _, ok := decl.Node().(ast.Decl); !ok {
-			continue
-		}
-
-		s.grant = nil
+		inner := c
 		if fn, ok := decl.Node().(*ast.FuncDecl); ok {
-			s.grant = s.grants[fn]
+			inner.granted = grants[fn]
+			inner.signature, _ = c.info.TypeOf(fn.Name).(*types.Signature)
 		}
 
-		s.walkNode(decl, nil)
+		inner.walkNode(decl)
 	}
-
-	s.grant = nil
 }
 
-func (s *state) walkNode(root inspector.Cursor, signature *types.Signature) {
-	if fn, ok := root.Node().(*ast.FuncDecl); ok {
-		sig, _ := s.pass.TypesInfo.TypeOf(fn.Name).(*types.Signature)
-		signature = sig
-	}
-
+func (c checker) walkNode(root inspector.Cursor) {
 	root.Inspect(walkedNodes, func(cursor inspector.Cursor) bool {
 		switch n := cursor.Node().(type) {
 		case *ast.FuncLit:
-			if sig, ok := s.pass.TypesInfo.TypeOf(n).(*types.Signature); ok {
-				s.walkNode(cursor.ChildAt(edge.FuncLit_Body, -1), sig)
-				return false
-			}
+			inner := c
+			inner.signature, _ = c.info.TypeOf(n).(*types.Signature)
+			inner.walkNode(cursor.ChildAt(edge.FuncLit_Body, -1))
+
+			return false
 
 		case *ast.CallExpr:
-			s.walkCall(n)
+			c.walkCall(n)
 
 		case *ast.GenDecl:
-			if n.Tok == token.CONST || n.Tok == token.VAR {
-				s.walkValueDecl(n)
-			}
+			switch n.Tok {
+			case token.VAR:
+				c.walkVarDecl(n)
+			case token.CONST:
+				c.walkConstDecl(n)
 
-			if n.Tok == token.CONST {
 				// The type declaration file may declare protected constants
 				// with explicit conversions, as in const A = Code("A").
-				s.inConst = true
-				for i := range n.Specs {
-					s.walkNode(cursor.ChildAt(edge.GenDecl_Specs, i), signature)
-				}
+				inner := c
+				inner.inConst = true
 
-				s.inConst = false
+				for spec := range cursor.Children() {
+					inner.walkNode(spec)
+				}
 
 				return false
 			}
 
 		case *ast.AssignStmt:
-			switch n.Tok {
-			case token.ASSIGN, token.DEFINE:
-				if len(n.Lhs) > 1 && len(n.Rhs) == 1 {
-					targets := make([]types.Type, len(n.Lhs))
-					for i, lhs := range n.Lhs {
-						targets[i] = s.pass.TypesInfo.TypeOf(lhs)
-					}
-
-					s.checkTupleConversion(n.Rhs[0], targets)
-
-					break
-				}
-
-				for i, rhs := range n.Rhs {
-					if i < len(n.Lhs) {
-						s.checkImplicitConversion(rhs, s.pass.TypesInfo.TypeOf(n.Lhs[i]), ruleConstruction)
-					}
-				}
-			case token.SHL_ASSIGN, token.SHR_ASSIGN:
-				// A shift count never takes the type of the shifted operand.
-			default:
-				if len(n.Lhs) == 1 && len(n.Rhs) == 1 {
-					scaling := n.Tok == token.MUL_ASSIGN || n.Tok == token.QUO_ASSIGN
-					s.checkOperationOperand(n.Rhs[0], s.pass.TypesInfo.TypeOf(n.Lhs[0]), scaling)
-				}
-			}
+			c.walkAssign(n)
 
 		case *ast.IncDecStmt:
-			s.checkIncDecOperation(n)
+			c.checkIncDecOperation(n)
 
 		case *ast.ReturnStmt:
-			if signature != nil {
-				results := signature.Results()
-				if results.Len() > 1 && len(n.Results) == 1 {
-					targets := make([]types.Type, results.Len())
-					for i := range targets {
-						targets[i] = results.At(i).Type()
-					}
-
-					s.checkTupleConversion(n.Results[0], targets)
-
-					break
-				}
-
-				for i, expr := range n.Results {
-					if i < signature.Results().Len() {
-						s.checkImplicitConversion(expr, signature.Results().At(i).Type(), ruleConstruction)
-					}
-				}
+			var targets []types.Type
+			for result := range c.signature.Results().Variables() {
+				targets = append(targets, result.Type())
 			}
 
+			c.walkAssignedValues(n.Results, targets)
+
 		case *ast.CompositeLit:
-			s.walkComposite(n)
+			c.walkComposite(n)
 
 		case *ast.SendStmt:
-			if t := s.pass.TypesInfo.TypeOf(n.Chan); t != nil {
+			if t := c.info.TypeOf(n.Chan); t != nil {
 				if ch, ok := t.Underlying().(*types.Chan); ok {
-					s.checkImplicitConversion(n.Value, ch.Elem(), ruleConstruction)
+					c.checkImplicitConversion(n.Value, ch.Elem(), ruleConstruction)
 				}
 			}
 
 		case *ast.IndexExpr:
-			if t := s.pass.TypesInfo.TypeOf(n.X); t != nil {
+			if t := c.info.TypeOf(n.X); t != nil {
 				if m, ok := t.Underlying().(*types.Map); ok {
-					s.checkImplicitConversion(n.Index, m.Key(), ruleConstruction)
+					c.checkImplicitConversion(n.Index, m.Key(), ruleConstruction)
 				}
 			}
 
 		case *ast.BinaryExpr:
-			s.checkBinaryOperation(n)
+			c.checkBinaryOperation(n)
 
 		case *ast.SwitchStmt:
-			s.checkSwitchOperation(n)
+			c.checkSwitchOperation(n)
 		}
 
 		return true
 	})
 }
 
-func (s *state) walkCall(c *ast.CallExpr) {
-	if tv, ok := s.pass.TypesInfo.Types[c.Fun]; ok && tv.IsType() {
-		if len(c.Args) == 1 {
-			s.checkExplicitConversion(c, tv.Type)
+func (c checker) walkAssign(n *ast.AssignStmt) {
+	switch n.Tok {
+	case token.ASSIGN, token.DEFINE:
+		targets := make([]types.Type, len(n.Lhs))
+		for i, lhs := range n.Lhs {
+			targets[i] = c.info.TypeOf(lhs)
+		}
+
+		c.walkAssignedValues(n.Rhs, targets)
+	case token.SHL_ASSIGN, token.SHR_ASSIGN:
+		// A shift count never takes the type of the shifted operand.
+	default:
+		scaling := n.Tok == token.MUL_ASSIGN || n.Tok == token.QUO_ASSIGN
+		c.checkOperationOperand(n.Rhs[0], c.info.TypeOf(n.Lhs[0]), scaling)
+	}
+}
+
+// walkAssignedValues checks values where they are assigned to targets,
+// either one to one or from a single multi-valued expression.
+func (c checker) walkAssignedValues(values []ast.Expr, targets []types.Type) {
+	if len(values) == 1 && len(targets) > 1 {
+		c.checkTupleConversion(values[0], targets)
+		return
+	}
+
+	for i, value := range values {
+		c.checkImplicitConversion(value, targets[i], ruleConstruction)
+	}
+}
+
+func (c checker) walkCall(call *ast.CallExpr) {
+	if tv, ok := c.info.Types[call.Fun]; ok && tv.IsType() {
+		if len(call.Args) == 1 {
+			c.checkExplicitConversion(call, tv.Type)
 		}
 
 		return
@@ -172,7 +156,7 @@ func (s *state) walkCall(c *ast.CallExpr) {
 
 	// For built-in functions such as append, go/types records a signature
 	// specific to the call site, so they need no special handling.
-	sig, ok := s.pass.TypesInfo.TypeOf(c.Fun).(*types.Signature)
+	sig, ok := c.info.TypeOf(call.Fun).(*types.Signature)
 	if !ok {
 		return
 	}
@@ -198,75 +182,70 @@ func (s *state) walkCall(c *ast.CallExpr) {
 		return t
 	}
 
-	builtin := s.builtin(c.Fun)
+	builtin := builtinOf(c.info, call.Fun)
 
-	if len(c.Args) == 1 && builtin == nil {
-		if tuple, ok := s.pass.TypesInfo.TypeOf(c.Args[0]).(*types.Tuple); ok {
+	if len(call.Args) == 1 && builtin == nil {
+		if tuple, ok := c.info.TypeOf(call.Args[0]).(*types.Tuple); ok {
 			targets := make([]types.Type, tuple.Len())
 			for i := range targets {
 				targets[i] = paramType(i, false)
 			}
 
-			s.checkTupleConversion(c.Args[0], targets)
+			c.checkTupleConversion(call.Args[0], targets)
 
 			return
 		}
 	}
 
-	for i, arg := range c.Args {
-		t := paramType(i, c.Ellipsis.IsValid())
+	for i, arg := range call.Args {
+		t := paramType(i, call.Ellipsis.IsValid())
 		if t == nil {
 			continue
 		}
 
-		if builtinCopiesElements(builtin, c, i) {
-			s.checkUntypedConversion(arg, t, ruleConstruction)
+		if builtinCopiesElements(builtin, call, i) {
+			c.checkUntypedConversion(arg, t, ruleConstruction)
 		} else {
-			s.checkImplicitConversion(arg, t, ruleConstruction)
+			c.checkImplicitConversion(arg, t, ruleConstruction)
 		}
 	}
 }
 
-func (s *state) walkValueDecl(d *ast.GenDecl) {
+func (c checker) walkVarDecl(d *ast.GenDecl) {
 	for _, spec := range d.Specs {
 		v := spec.(*ast.ValueSpec)
 
-		if d.Tok == token.VAR && len(v.Names) > 1 && len(v.Values) == 1 {
-			targets := make([]types.Type, len(v.Names))
-			for i, name := range v.Names {
-				if obj := s.pass.TypesInfo.Defs[name]; obj != nil {
-					targets[i] = obj.Type()
-				}
-			}
-
-			s.checkTupleConversion(v.Values[0], targets)
-
-			continue
+		targets := make([]types.Type, len(v.Names))
+		for i, name := range v.Names {
+			targets[i] = c.info.TypeOf(name)
 		}
 
+		c.walkAssignedValues(v.Values, targets)
+	}
+}
+
+// walkConstDecl reports the constants of a protected type that d declares
+// outside the file of the type without a conversion. walkNode checks the
+// conversions.
+func (c checker) walkConstDecl(d *ast.GenDecl) {
+	for _, spec := range d.Specs {
+		v := spec.(*ast.ValueSpec)
+
 		for i, name := range v.Names {
-			var t types.Type
-			if obj := s.pass.TypesInfo.Defs[name]; obj != nil {
-				t = obj.Type()
-			}
+			t := c.info.TypeOf(name)
 
-			if p := s.protected(t); d.Tok == token.CONST && p != nil {
-				if p.file != s.current && (i >= len(v.Values) || !s.directConversionTo(v.Values[i], t)) {
-					s.issue(name.Pos(), ruleConstruction, fmt.Sprintf("protected constant %s declared outside its type file", name.Name), s.current)
-				}
-
+			p := c.protects.lookup(t)
+			if p == nil || p.file == c.file || i < len(v.Values) && directConversionTo(c.info, v.Values[i], t) {
 				continue
 			}
 
-			if d.Tok == token.VAR && i < len(v.Values) {
-				s.checkImplicitConversion(v.Values[i], t, ruleConstruction)
-			}
+			c.issue(name.Pos(), ruleConstruction, fmt.Sprintf("protected constant %s declared outside its type file", name.Name))
 		}
 	}
 }
 
-func (s *state) walkComposite(c *ast.CompositeLit) {
-	t := s.pass.TypesInfo.TypeOf(c)
+func (c checker) walkComposite(lit *ast.CompositeLit) {
+	t := c.info.TypeOf(lit)
 	if t == nil {
 		return
 	}
@@ -277,50 +256,50 @@ func (s *state) walkComposite(c *ast.CompositeLit) {
 	}
 
 	// An empty literal holds no elements, like the zero value or make.
-	if p := s.protected(t); p != nil && !s.mayConstruct(p) && len(c.Elts) > 0 {
-		pos := c.Lbrace
-		if c.Type != nil {
-			pos = c.Type.Pos()
+	if len(lit.Elts) > 0 {
+		pos := lit.Lbrace
+		if lit.Type != nil {
+			pos = lit.Type.Pos()
 		}
 
-		s.constructionIssue(pos, "direct", t)
+		c.checkCrossings(pos, "direct", c.crossings(permissionConstruct, t))
 	}
 
 	switch u := t.Underlying().(type) {
 	case *types.Slice:
-		s.walkElements(c.Elts, u.Elem())
+		c.walkElements(lit.Elts, u.Elem())
 	case *types.Array:
-		s.walkElements(c.Elts, u.Elem())
+		c.walkElements(lit.Elts, u.Elem())
 	case *types.Map:
-		for _, elt := range c.Elts {
+		for _, elt := range lit.Elts {
 			if kv, ok := elt.(*ast.KeyValueExpr); ok {
-				s.checkImplicitConversion(kv.Key, u.Key(), ruleConstruction)
-				s.checkImplicitConversion(kv.Value, u.Elem(), ruleConstruction)
+				c.checkImplicitConversion(kv.Key, u.Key(), ruleConstruction)
+				c.checkImplicitConversion(kv.Value, u.Elem(), ruleConstruction)
 			}
 		}
 	case *types.Struct:
-		for i, elt := range c.Elts {
+		for i, elt := range lit.Elts {
 			if kv, ok := elt.(*ast.KeyValueExpr); ok {
 				// go/types records struct literal keys as uses of the field.
 				if id, ok := kv.Key.(*ast.Ident); ok {
-					if field, ok := s.pass.TypesInfo.Uses[id].(*types.Var); ok {
-						s.checkImplicitConversion(kv.Value, field.Type(), ruleConstruction)
+					if field, ok := c.info.Uses[id].(*types.Var); ok {
+						c.checkImplicitConversion(kv.Value, field.Type(), ruleConstruction)
 					}
 				}
 			} else if i < u.NumFields() {
-				s.checkImplicitConversion(elt, u.Field(i).Type(), ruleConstruction)
+				c.checkImplicitConversion(elt, u.Field(i).Type(), ruleConstruction)
 			}
 		}
 	}
 }
 
 // walkElements checks slice or array literal elements, which may be keyed by index.
-func (s *state) walkElements(elts []ast.Expr, elem types.Type) {
+func (c checker) walkElements(elts []ast.Expr, elem types.Type) {
 	for _, elt := range elts {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {
 			elt = kv.Value
 		}
 
-		s.checkImplicitConversion(elt, elem, ruleConstruction)
+		c.checkImplicitConversion(elt, elem, ruleConstruction)
 	}
 }

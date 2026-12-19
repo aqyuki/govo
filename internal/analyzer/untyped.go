@@ -13,8 +13,8 @@ import (
 // non-constant counts produce untyped values.
 //
 //declscope:shared // the checks of operands and conversions consult it
-func (s *state) untyped(expr ast.Expr) bool {
-	if _, ok := s.pass.TypesInfo.Types[expr]; !ok {
+func untyped(info *types.Info, expr ast.Expr) bool {
+	if _, ok := info.Types[expr]; !ok {
 		return false
 	}
 
@@ -22,11 +22,11 @@ func (s *state) untyped(expr ast.Expr) bool {
 	case *ast.BasicLit:
 		return true
 	case *ast.ParenExpr:
-		return s.untyped(e.X)
+		return untyped(info, e.X)
 	case *ast.UnaryExpr:
 		switch e.Op {
 		case token.ADD, token.SUB, token.XOR, token.NOT:
-			return s.untyped(e.X)
+			return untyped(info, e.X)
 		}
 	case *ast.BinaryExpr:
 		switch e.Op {
@@ -35,25 +35,25 @@ func (s *state) untyped(expr ast.Expr) bool {
 			return true
 		case token.SHL, token.SHR:
 			// A shift has the type of its left operand.
-			return s.untyped(e.X)
+			return untyped(info, e.X)
 		}
 
-		return s.untyped(e.X) && s.untyped(e.Y)
+		return untyped(info, e.X) && untyped(info, e.Y)
 	case *ast.Ident:
 		// Also covers the predeclared true, false, and iota.
-		return s.untypedConstantIdent(e)
+		return untypedConstantIdent(info, e)
 	case *ast.SelectorExpr:
 		// A named constant declared in another package.
-		return s.untypedConstantIdent(e.Sel)
+		return untypedConstantIdent(info, e.Sel)
 	case *ast.CallExpr:
-		return s.untypedBuiltinCall(e)
+		return untypedBuiltinCall(info, e)
 	}
 
 	return false
 }
 
-func (s *state) untypedConstantIdent(id *ast.Ident) bool {
-	obj, ok := s.pass.TypesInfo.Uses[id].(*types.Const)
+func untypedConstantIdent(info *types.Info, id *ast.Ident) bool {
+	obj, ok := info.Uses[id].(*types.Const)
 	if !ok {
 		return false
 	}
@@ -66,12 +66,12 @@ func (s *state) untypedConstantIdent(id *ast.Ident) bool {
 // untypedBuiltinCall reports whether c is a call of a built-in function
 // whose result is an untyped constant when all of its arguments are.
 // Other constant calls, such as len or unsafe.Sizeof, have typed results.
-func (s *state) untypedBuiltinCall(c *ast.CallExpr) bool {
-	if s.pass.TypesInfo.Types[c].Value == nil {
+func untypedBuiltinCall(info *types.Info, c *ast.CallExpr) bool {
+	if info.Types[c].Value == nil {
 		return false
 	}
 
-	builtin := s.builtin(c.Fun)
+	builtin := builtinOf(info, c.Fun)
 	if builtin == nil {
 		return false
 	}
@@ -83,7 +83,7 @@ func (s *state) untypedBuiltinCall(c *ast.CallExpr) bool {
 	}
 
 	for _, arg := range c.Args {
-		if !s.untyped(arg) {
+		if !untyped(info, arg) {
 			return false
 		}
 	}
