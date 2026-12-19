@@ -139,11 +139,13 @@ func (c checker) assignedConversionCrossings(source, target types.Type) []crossi
 }
 
 // checkUntypedConversion reports expr when it is untyped and target is a
-// protected type, so that its value becomes a value of that type.
+// protected type, so that its value becomes a value of that type without
+// permission.
 //
 //declscope:shared // walk.go checks arguments that copy elements with it
 func (c checker) checkUntypedConversion(expr ast.Expr, target types.Type, rule string) {
-	if c.protects.lookup(target) == nil || !untyped(c.info, expr) {
+	p := c.protects.lookup(target)
+	if p == nil || c.permission(p).includes(permissionConstructUntyped) || !untyped(c.info, expr) {
 		return
 	}
 

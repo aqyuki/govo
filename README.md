@@ -51,7 +51,7 @@ _ = string(code)          // GOV002: direct extraction; use a //govo:converter f
 _ = code == "ABC"         // GOV003: comparison with an untyped constant
 ```
 
-Direct construction is allowed only in functions marked with `factory` or `op`, and direct conversion to the internal representation only in functions marked with `converter` or `op`. Implicit construction from untyped constants, as well as comparisons and operations involving them, is detected even in marked functions, except for [scaling by a constant](#scaling-by-untyped-constants) in a function marked with `scalar`. Declarations of constants with the protected type, such as `const Admin Code = "ADMIN"`, are allowed anywhere in the type's declaration file.
+Direct construction is allowed only in functions marked with `factory` or `op`, and direct conversion to the internal representation only in functions marked with `converter` or `op`. Implicit construction from untyped constants, as well as comparisons and operations involving them, is detected even in marked functions, except for [scaling by a constant](#scaling-by-untyped-constants) in a function marked with `scalar`. `const` declarations in the type's declaration file are the exception: they may construct the type without a marker, as in `const Admin Code = "ADMIN"` and `const Guest = Admin + "-guest"`, but not extract from it.
 
 ## Installation and usage
 
@@ -153,7 +153,7 @@ type (
 
 ### Markers
 
-`factory`, `converter`, and `op` are the only places where direct conversions are allowed. A `factory` may construct the types it names, including with non-empty composite literals and implicit conversions from unnamed array, slice, or map values, and a `converter` may extract their underlying representation. Each of them grants only its own direction. An `op` is an operation inside the trust boundary that derives a value of a type from another, such as `func (c Code) Upper() Code`, and may do both. A conversion between two protected types needs a `factory` or `op` of the destination and a `converter` or `op` of the source. A pointer conversion that shares a protected value's storage under another type, such as `(*string)(&code)` or `(*ID)(raw)` from a slice, allows both reads and writes, so it needs both directions for each protected type involved. Function literals inside a marked function share its permission.
+Apart from construction in `const` declarations in the type's declaration file, functions marked with `factory`, `converter`, and `op` are the only places where direct conversions are allowed. A `factory` may construct the types it names, including with non-empty composite literals and implicit conversions from unnamed array, slice, or map values, and a `converter` may extract their underlying representation. Each of them grants only its own direction. An `op` is an operation inside the trust boundary that derives a value of a type from another, such as `func (c Code) Upper() Code`, and may do both. A conversion between two protected types needs a `factory` or `op` of the destination and a `converter` or `op` of the source. A pointer conversion that shares a protected value's storage under another type, such as `(*string)(&code)` or `(*ID)(raw)` from a slice, allows both reads and writes, so it needs both directions for each protected type involved. Function literals inside a marked function share its permission.
 
 ```go
 //govo:op
@@ -203,7 +203,7 @@ func AmountFromYen(yen uint) Amount { return Amount(yen) * 100 }
 
 - A constant is a scalar as either operand of `*` and as the divisor of `/`, including `*=` and `/=`. `a + 1`, `a > 0`, `a % 3`, `100 / a`, and `a++` still treat the constant as an amount and are reported as `GOV003`.
 - Only untyped constants, including named ones, are scalars. A variable factor still needs a conversion, as in `a * Amount(n)`.
-- Elsewhere, including callers in other files, scaling by an untyped constant is reported as `GOV003`. Call a method such as `Half` instead.
+- Elsewhere, except in `const` declarations in the type's declaration file, scaling by an untyped constant is reported as `GOV003`. Call a method such as `Half` instead.
 - The directive can appear before or after the marker, and it names types in the same way as the markers.
 
 ### Ignoring a diagnostic
@@ -278,9 +278,9 @@ Each diagnostic message starts with its rule ID, as in `GOV001: direct construct
 
 | Rule | Reports |
 | ---- | ------- |
-| `GOV001` | Construction of a protected type outside its `factory` functions, including pointer conversions such as `(*string)(&code)`, non-empty composite literals and implicit conversions from unnamed array, slice, or map values; constants of a protected type declared outside its declaration file; and implicit construction from untyped constants or untyped expressions such as comparisons anywhere |
+| `GOV001` | Construction of a protected type outside its `factory` functions, including pointer conversions such as `(*string)(&code)`, non-empty composite literals and implicit conversions from unnamed array, slice, or map values; constants of a protected type declared outside its declaration file; and implicit construction from untyped constants or untyped expressions such as comparisons, even in marked functions |
 | `GOV002` | Conversion from a protected type to another concrete type outside its `converter` functions, including pointer conversions in a `factory` that is not also a `converter`, and implicit conversions of a protected array, slice, or map to an unnamed type |
-| `GOV003` | Comparisons and operations with untyped constants or untyped expressions, including `x++` and `x--`, and scaling by an untyped constant outside a `scalar` function |
+| `GOV003` | Comparisons and operations with untyped constants or untyped expressions, including `x++` and `x--`, and scaling by an untyped constant outside a `scalar` function. `const` declarations in the type's declaration file are exempt |
 | `GOVD001` | Unknown, invalid, or unattached directives |
 | `GOVD002` | `ignore` directives or listed rules that suppress nothing |
 | `GOVD003` | `ignore` directives without a reason, when [`ignore.missing-reason`](#configuration) is `error` |

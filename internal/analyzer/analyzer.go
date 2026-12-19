@@ -93,14 +93,14 @@ type checker struct {
 }
 
 // permission returns what the code being checked may do with p directly:
-// what the directives of its function grant, and construction in a const
-// declaration in the file that declares p.
+// what the directives of its function grant, and every way of construction in
+// a const declaration in the file that declares p.
 //
 //declscope:shared // the checks consult it
 func (c checker) permission(p *protectedType) permission {
 	granted := c.granted[p]
 	if c.inConst && p.file == c.file {
-		granted |= permissionConstruct
+		granted |= permissionConstruct | permissionConstructUntyped | permissionScale
 	}
 
 	return granted

@@ -11,6 +11,9 @@ const (
 	permissionConstruct permission = 1 << iota
 	permissionExtract
 	permissionScale
+	// permissionConstructUntyped is the use of an untyped value as a value
+	// of the type. No directive grants it.
+	permissionConstructUntyped
 )
 
 // includes reports whether p holds every use in needed.
