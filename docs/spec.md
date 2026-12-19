@@ -157,7 +157,7 @@ In every directive, text from the first `//` after `//govo:` is not parsed as ar
 
 Unknown `govo` directives, extra arguments, and directives that cannot be attached to a target are reported as `GOVD001`, and the invalid directive is ignored. Such diagnostics do not invalidate other valid directives at the same location.
 
-An `ignore` directive may specify comma-separated rule IDs of either category; omitting them targets all rules. `GOVD002` is determined after suppression, so it cannot be suppressed, and listing it is reported as `GOVD001`, like an unknown rule ID. `GOVD004` for redundant `ignore` directives cannot be suppressed either. A reason uses the same `// reason` form as golangci-lint.
+An `ignore` directive may specify comma-separated rule IDs of either category; omitting them targets all rules. `GOVD002` is determined after suppression, so it cannot be suppressed, and listing it is reported as `GOVD001`, like an unknown rule ID. `GOVD004` for redundant `ignore` directives cannot be suppressed either. Invalid rule IDs are left out of the directive, and a directive that lists no valid rule ID is ignored as a whole: it makes no other `ignore` redundant, and its reason is not checked. A reason uses the same `// reason` form as golangci-lint.
 
 ```go
 //govo:ignore GOV001 // Required for compatibility with an external specification

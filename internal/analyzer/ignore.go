@@ -44,7 +44,8 @@ type ignoreRules struct {
 }
 
 // parseIgnore validates an ignore directive, whose rule IDs are ids, and
-// records it.
+// records it. A directive that has no target or lists no valid rule ID is
+// reported and not recorded.
 //
 //declscope:shared // directive.go hands ignore directives to it
 func (s *state) parseIgnore(file *ast.File, comment *ast.Comment, ids, reason string) {
@@ -71,6 +72,10 @@ func (s *state) parseIgnore(file *ast.File, comment *ast.Comment, ids, reason st
 		}
 
 		ignore.target = target
+	}
+
+	if !ignore.all && len(ignore.rules) == 0 {
+		return
 	}
 
 	if reason == "" && s.config.Ignore.MissingReason == configMissingReasonError {

@@ -19,4 +19,8 @@ func use(c Code) {
 	//govo:ignore GOVD003 // the reason is tracked elsewhere
 	//govo:ignore GOV003
 	_ = c == "E"
+
+	// An ignore that lists no valid rule ID is ignored, so its reason is not
+	// checked.
+	_ = c /* want `GOVD001: unknown ignore rule "GOV009"` */ //govo:ignore GOV009
 }

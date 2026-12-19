@@ -240,7 +240,7 @@ A comment on its own line never reaches into the body of a function literal, as 
 
 ### Invalid, unused, and redundant directives
 
-An invalid directive is ignored, but other valid directives at the same location still apply.
+An invalid directive is ignored, but other valid directives at the same location still apply. An `//govo:ignore` keeps its valid rule IDs and is ignored when it lists none.
 
 | Directive | Report |
 | --- | --- |
