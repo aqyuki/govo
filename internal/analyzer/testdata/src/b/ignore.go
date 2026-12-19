@@ -18,6 +18,9 @@ func ignoreUsage(c a.Code) {
 		//govo:unknown
 		1,
 	}
+
+	// An ignore does not suppress diagnostics about itself.
+	_ = c == "D" /* want `GOVD001: unknown ignore rule "GOVO003"` "GOVD002: unused ignore rule GOVD001" */ //govo:ignore GOV003,GOVD001,GOVO003 // one unknown rule
 }
 
 func redundantIgnores(c a.Code, s string) {
@@ -61,4 +64,17 @@ func redundantIgnores(c a.Code, s string) {
 	//govo:ignore GOV001 // want "GOVD002: unused ignore rule GOV001"
 	//govo:ignore GOV001 // want "GOVD004: redundant ignore rule GOV001; another ignore directive already suppresses it here"
 	_ = c
+
+	// An ignore that lists no valid rule ID is ignored, so it makes no other
+	// ignore redundant.
+	//
+	//govo:ignore GOVO003 // want `GOVD001: unknown ignore rule "GOVO003"`
+	//govo:ignore // the comparison
+	_ = c == "H"
+
+	// The valid rule IDs of an ignore still count.
+	//
+	//govo:ignore GOV003,GOVO003 // want `GOVD001: unknown ignore rule "GOVO003"`
+	//govo:ignore // want "GOVD004: redundant ignore directive; another ignore directive lists the rules to suppress here"
+	_ = c == "I"
 }
