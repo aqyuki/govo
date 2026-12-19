@@ -120,7 +120,7 @@ func loadConfig() (Config, error) {
 	return entry.config, entry.err
 }
 
-// readConfig reads and validates the configuration file at the absolute path.
+// readConfig reads the configuration file at the absolute path.
 func readConfig(path string, explicit bool) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -131,6 +131,16 @@ func readConfig(path string, explicit bool) (Config, error) {
 		return Config{}, fmt.Errorf("read config %q: %w", path, err)
 	}
 
+	config, err := decodeConfig(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("parse config %q: %w", path, err)
+	}
+
+	return config, nil
+}
+
+// decodeConfig decodes and validates the contents of a configuration file.
+func decodeConfig(data []byte) (Config, error) {
 	config := defaultConfig()
 
 	var raw rawConfig
@@ -143,14 +153,14 @@ func readConfig(path string, explicit bool) (Config, error) {
 			return config, nil
 		}
 
-		return Config{}, fmt.Errorf("parse config %q: %w", path, err)
+		return Config{}, err
 	}
 
 	var extra any
 	if err := decoder.Decode(&extra); err != nil && !errors.Is(err, io.EOF) {
-		return Config{}, fmt.Errorf("parse config %q: %w", path, err)
+		return Config{}, err
 	} else if err == nil {
-		return Config{}, fmt.Errorf("parse config %q: multiple YAML documents are not supported", path)
+		return Config{}, errors.New("multiple YAML documents are not supported")
 	}
 
 	if raw.Tests != nil {
@@ -164,7 +174,7 @@ func readConfig(path string, explicit bool) (Config, error) {
 	switch config.Ignore.MissingReason {
 	case configMissingReasonOff, configMissingReasonError:
 	default:
-		return Config{}, fmt.Errorf("parse config %q: ignore.missing-reason must be off or error", path)
+		return Config{}, errors.New("ignore.missing-reason must be off or error")
 	}
 
 	return config, nil
