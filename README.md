@@ -226,7 +226,7 @@ _ = code == "ABC" //govo:ignore GOV003 // Temporary migration exception
 
 Write one `//govo:ignore` per target. A second one for the same target, a rule ID listed twice, or an `//govo:ignore` without rule IDs beside one that lists them is reported as `GOVD004`; the listed rule IDs are kept. This report cannot be suppressed.
 
-A comment on its own line never reaches into the body of a function literal, as in `defer func() { ... }()`, and there is no block-wide suppression. A reason is optional unless [`ignore.missing-reason`](#configuration) is `error`.
+A comment on its own line never reaches into the body of a function literal, as in `defer func() { ... }()`, and there is no block-wide suppression. A reason is optional unless [`ignore.missing-reason`](#configuration) is `error`. An `//govo:ignore` never suppresses diagnostics about itself, such as a missing reason or an unknown rule ID.
 
 <details>
 <summary>How the target of an ignore is found</summary>

@@ -299,10 +299,11 @@ func (r ignoreRules) names(rule string) bool {
 }
 
 // covers reports whether a diagnostic at pos, which is on line, is in the
-// code that the directive applies to.
+// code that the directive applies to. No directive covers the diagnostics
+// about itself, which are at its position.
 func (ignore *ignoreDirective) covers(pos token.Pos, line int) bool {
 	if ignore.trailing {
-		return line == ignore.line
+		return line == ignore.line && pos < ignore.pos
 	}
 
 	if !ignore.target.Valid() {

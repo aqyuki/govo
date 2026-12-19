@@ -18,6 +18,9 @@ func ignoreUsage(c a.Code) {
 		//govo:unknown
 		1,
 	}
+
+	// An ignore does not suppress diagnostics about itself.
+	_ = c == "D" /* want `GOVD001: unknown ignore rule "GOVO003"` "GOVD002: unused ignore rule GOVD001" */ //govo:ignore GOV003,GOVD001,GOVO003 // one unknown rule
 }
 
 func redundantIgnores(c a.Code, s string) {
