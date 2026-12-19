@@ -164,7 +164,7 @@ func run(pass *analysis.Pass) (any, error) {
 // then the ignore directives that are redundant or suppressed nothing.
 func (s *state) reportIssues() {
 	for _, problem := range s.issues {
-		if s.skipFile(problem.file) || s.applyIgnores(problem) {
+		if s.skipFile(problem.file) || s.ignores.suppress(problem, s.pass.Fset.Position(problem.pos).Line) {
 			continue
 		}
 
