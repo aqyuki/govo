@@ -7,8 +7,11 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"testing"
 
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/analysis/passes/inspect"
@@ -21,7 +24,7 @@ import (
 // harness analyzes packages generated in memory, which are in one module
 // and can import those analyzed before them.
 //
-//declscope:shared // the property tests analyze code with it
+//declscope:shared // model_test.go and the property tests analyze code with it
 type harness struct {
 	//declscope:private
 	imported map[string]*types.Package
@@ -33,14 +36,16 @@ type harness struct {
 
 // harnessDiagnostic is a diagnostic. Lines and columns start at 1.
 //
-//declscope:shared // the property tests compare these
+//declscope:shared // model_test.go and the property tests compare these
 type harnessDiagnostic struct {
-	line   int
-	column int
-	rule   string
+	file    string
+	line    int
+	column  int
+	rule    string
+	message string
 }
 
-//declscope:shared // the property tests create it
+//declscope:shared // model_test.go and the property tests create it
 func newHarness() *harness {
 	return &harness{imported: make(map[string]*types.Package), protected: make(map[types.Object]bool)}
 }
@@ -57,7 +62,7 @@ func (h *harness) Import(path string) (*types.Package, error) {
 // analyze returns the diagnostics of the package path, whose files map their
 // names to their sources, in source order.
 //
-//declscope:shared // the property tests run it
+//declscope:shared // model_test.go and the property tests run it
 func (h *harness) analyze(t rapid.TB, path string, files map[string]string) []harnessDiagnostic {
 	t.Helper()
 
@@ -105,7 +110,7 @@ func (h *harness) analyze(t rapid.TB, path string, files map[string]string) []ha
 		ReadFile:  func(name string) ([]byte, error) { return []byte(files[name]), nil },
 		Report: func(d analysis.Diagnostic) {
 			pos := fset.Position(d.Pos)
-			diagnostics = append(diagnostics, harnessDiagnostic{pos.Line, pos.Column, d.Category})
+			diagnostics = append(diagnostics, harnessDiagnostic{pos.Filename, pos.Line, pos.Column, d.Category, d.Message})
 		},
 		ImportObjectFact: func(obj types.Object, _ analysis.Fact) bool { return h.protected[obj] },
 		ExportObjectFact: func(obj types.Object, _ analysis.Fact) { h.protected[obj] = true },
@@ -115,8 +120,38 @@ func (h *harness) analyze(t rapid.TB, path string, files map[string]string) []ha
 	}
 
 	slices.SortStableFunc(diagnostics, func(a, b harnessDiagnostic) int {
+		if c := strings.Compare(a.file, b.file); c != 0 {
+			return c
+		}
+
 		return (a.line-b.line)*1000 + a.column - b.column
 	})
 
 	return diagnostics
+}
+
+// harnessRequireReasons sets ignore.missing-reason to error for the rest of
+// the test.
+//
+//declscope:shared // model_test.go checks cases with this configuration
+func harnessRequireReasons(t *testing.T) {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "govo.yaml")
+	if err := os.WriteFile(path, []byte("ignore:\n  missing-reason: error\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	flag := analyzer.Analyzer.Flags.Lookup("config")
+	old := flag.Value.String()
+
+	if err := flag.Value.Set(path); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		if err := flag.Value.Set(old); err != nil {
+			t.Error(err)
+		}
+	})
 }

@@ -24,6 +24,9 @@ govo is a linter that checks direct construction, extraction of internal represe
 - `internal/analyzer/config.go`: YAML configuration loading and validation.
 - `internal/analyzer/testdata/src/{a,b,c}`: Inputs for `analysistest`. `// want` specifies expected diagnostics and facts. `c` runs with `ignore.missing-reason: error`.
 - `internal/analyzer/{expression,collection,suppression}_test.go`: Property tests, which use `pgregory.net/rapid` to generate code along with the diagnostics it must receive: untyped expressions at each syntactic position and for each way to declare a type, values of array, slice, and map types, and the range of an `ignore` directive. `snippet_test.go` holds the positions and the choices they share, and `harness_test.go` analyzes generated code in memory.
+- `internal/analyzer/model_test.go`: Checks that govo reports what the Quint model expects for every case in `internal/analyzer/testdata/model`, which `spec/export.mjs` generates. Do not edit those files by hand.
+- `spec/{markers,conversions,ignores}.qnt`: The Quint model of `docs/spec.md`: the permissions that directives grant, the diagnostic of each conversion and operation, and suppression by `ignore` directives.
+- `spec/annotations.qnt`: A state machine that edits the directives of a function, with the invariants they must keep. `spec/cases.qnt` holds the cases to export, and `spec/casesTest.qnt` the properties that hold for all of them.
 - `cmd/govo/integration_test.go` and `cmd/govo/testdata/mod`: Integration tests that build the command and run it standalone and through `go vet -vettool` against a separate module. `go test -short` skips them.
 - `docs/spec.md`: The detailed detection specification. Read the relevant sections before changing behavior.
 - `README.md`: User-facing usage and development instructions.
@@ -31,10 +34,10 @@ govo is a linter that checks direct construction, extraction of internal represe
 ## Tools and setup
 
 - The minimum Go version is `1.27.0`, as specified in `go.mod`. CI checks only Go 1.27; all Go jobs set up Go from `go.mod` with `go-version-file`. The `test` job in `check.yaml` uses `GOTOOLCHAIN=local`. The integration-test module also requires Go 1.27.0. Go is not managed through `mise.toml`.
-- `mise.toml` pins the versions of Node.js, pnpm, golangci-lint, GoReleaser, and declscope (`github:mpyw/declscope`). Run `mise install` as needed. CI does not install tools with mise, except declscope: the `.github/actions/tool-version` composite action reads a tool's version from `mise.toml` with `mise tool --json` and jq, and workflows pass it to the official setup actions (for example, the `lint` jobs pass it to `golangci/golangci-lint-action`, and the `release` job in `release.yaml` passes it to `goreleaser/goreleaser-action`). declscope has no setup action, so the `declscope` job installs only it with `jdx/mise-action` and `install_args`. Change versions only in `mise.toml`.
+- `mise.toml` pins the versions of Node.js, pnpm, golangci-lint, GoReleaser, declscope (`github:mpyw/declscope`), and Quint (`npm:@informalsystems/quint`). Run `mise install` as needed. CI does not install tools with mise, except declscope and Quint: the `.github/actions/tool-version` composite action reads a tool's version from `mise.toml` with `mise tool --json` and jq, and workflows pass it to the official setup actions (for example, the `lint` jobs pass it to `golangci/golangci-lint-action`, and the `release` job in `release.yaml` passes it to `goreleaser/goreleaser-action`). declscope and Quint have no setup action, so the `declscope` and `model` jobs install only them, and the Node.js that Quint runs on, with `jdx/mise-action` and `install_args`. Change versions only in `mise.toml`.
 - `.agents/skills/` holds the `declscope-adoption` and `declscope-authoring` skills, and `.claude/skills` is a symbolic link to it. They are installed with `mise exec -- declscope skill install`. After updating declscope, run `mise exec -- declscope skill install -f` to update them. Do not edit them by hand.
 - If mise tools are not on PATH, use `mise exec -- <command>`. The presence of configuration does not mean the tools are installed.
-- JavaScript is used for commitlint tooling. When dependencies are needed, use `mise exec -- pnpm install --frozen-lockfile`. Node.js is not required for ordinary Go tests.
+- JavaScript is used for commitlint tooling and for `spec/export.mjs`, which has no dependencies. When dependencies are needed for commitlint, use `mise exec -- pnpm install --frozen-lockfile`. Node.js is not required for ordinary Go tests.
 - `.codex/config.toml` configures `gopls mcp`. This requires a separately installed `gopls`, which is not installed through mise.
 - Keep tool versions and dependencies consistent with the existing configuration and lockfiles. Update the corresponding `go.sum` or `pnpm-lock.yaml` only when intentionally updating dependencies.
 
@@ -65,6 +68,16 @@ go run ./cmd/govo ./...
 
 When changing CLI or vettool integration, extend `TestIntegration` and, as needed, build a binary in a temporary directory and also check with `go vet -vettool=/absolute/path/to/govo ./...`. Run local checks with Go 1.27, matching CI; the integration tests inherit `GOTOOLCHAIN` when it is set. When using the same configuration across multiple packages, pass an absolute path to `-config`.
 
+When changing `spec`, run the following and commit the updated files in `internal/analyzer/testdata/model`:
+
+```sh
+mise exec -- quint test spec/casesTest.qnt
+mise exec -- quint run spec/annotations.qnt --max-samples 20000 --max-steps 12 --verbosity 2
+mise exec -- node spec/export.mjs
+```
+
+`quint run` must report no violation and show that every observation was observed. Quint is not required for `go test`.
+
 To search for rarer failures, run the property tests with more inputs, as in `go test ./internal/analyzer -run 'TestExpression|TestCollection|TestSuppression' -rapid.checks=5000`. Rapid saves failing inputs in `internal/analyzer/testdata/rapid`, which Git ignores.
 
 For documentation-only changes, check references, commands, and consistency with configuration. If validation cannot be performed, report the reason and the items that remain unverified.
@@ -91,6 +104,7 @@ declscope treats each file as a namespace. `.declscope.yaml` enables the naming 
 ## Tests and scope of changes
 
 - For diagnostic fixes, add `analysistest` fixtures and verify both violations and allowed cases. Include relevant cases when changes involve file boundaries, package boundaries, aliases, or suppression.
+- When a change to `docs/spec.md` affects directives, permissions, or suppression, update the model in `spec` from the specification, not from the Go code, and export its cases. If `model_test.go` fails, decide from `docs/spec.md` whether the model or govo is wrong.
 - When adding a syntactic position where values are converted, add it to `snippetPositions` in `internal/analyzer/snippet_test.go`. Choose among alternatives with `snippetIndex` or `snippetChoice`, because `rapid.SampledFrom` and `rapid.IntRange` favor the first ones. Do not narrow a generator to make a failure go away.
 - Fixtures contain intentional violations and generated-file headers. Do not fix them as ordinary production code or remove `// want` comments. Verify expectations even when formatting changes comment positions.
 - Extend existing table-driven tests for configuration or CLI behavior. Preserve cleanup in tests that modify `configPath` or the current working directory, and do not casually parallelize tests that handle shared state.
@@ -98,7 +112,7 @@ declscope treats each file as a namespace. `.declscope.yaml` enables the naming 
 
 ## CI, commits, and releases
 
-- `.github/workflows/check.yaml` runs on pull requests and pushes to `main`. The `gomod` job checks `go mod tidy -diff`; after it passes, the `lint` job runs golangci-lint (including formatting checks), the `declscope` job runs `declscope shrink ./...` and then `declscope ./...`, and the `test` job runs the full test suite (including the integration tests) and `go vet ./...` with Go 1.27 only, uploading coverage from that run. All Go jobs use the version specified in `go.mod`. The `coverage` job then reports coverage and test execution time with octocov (configured in `.octocov.yml`, which times steps named `Run tests`). Run `go mod tidy` when changing imports or dependencies.
+- `.github/workflows/check.yaml` runs on pull requests and pushes to `main`. The `gomod` job checks `go mod tidy -diff`; after it passes, the `lint` job runs golangci-lint (including formatting checks), the `declscope` job runs `declscope shrink ./...` and then `declscope ./...`, and the `test` job runs the full test suite (including the integration tests) and `go vet ./...` with Go 1.27 only, uploading coverage from that run. The `model` job tests and simulates the Quint model and checks that its exported cases are up to date. All Go jobs use the version specified in `go.mod`. The `coverage` job then reports coverage and test execution time with octocov (configured in `.octocov.yml`, which times steps named `Run tests`). Run `go mod tidy` when changing imports or dependencies.
 - Follow Conventional Commits for PR titles and commit subjects (for example, `fix(analyzer): handle protected aliases`). `.github/workflows/pr-title.yaml` checks PR titles with commitlint when a pull request is opened or edited. `commitlint.config.js` uses `@commitlint/config-conventional`, and you can check a subject locally with `printf '%s\n' 'fix(analyzer): handle protected aliases' | mise exec -- pnpm exec commitlint`.
 - Pin every third-party action to a full commit SHA with a `# vX.Y.Z` comment; Renovate keeps the pins updated.
 - Caches use `actions/cache` only. Disable built-in caches in setup actions (for example, `cache: false` for `actions/setup-go` and `skip-cache: true` for `golangci/golangci-lint-action`) and cache Go modules, build outputs, and tool caches with `actions/cache` in each job. `.github/workflows/cleanup-cache.yaml` deletes a pull request's caches (`refs/pull/<number>/merge`) when it is merged or closed; it uses `pull_request_target` so fork pull requests are covered, so never check out or run pull request code in it.
