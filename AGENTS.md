@@ -10,10 +10,12 @@ govo is a linter that checks direct construction, extraction of internal represe
 - `cmd/govo/main.go`: Execution through `singlechecker` and application of build tags.
 - `cmd/govo/arg.go`: Defaulting to `./...` when no arguments are provided, validation of package arguments, and identification of the vettool protocol.
 - `cmd/govo/usage.go`: govo's own help, which replaces the analysis driver's. Keep it consistent with the flags accepted in `arg.go` and the CLI section of `README.md`.
-- `internal/analyzer/analyzer.go`: The `Analyzer`, the analysis state shared by the other files, selection of analysis targets, and reporting. It is the package's declscope core.
+- `internal/analyzer/analyzer.go`: The `Analyzer`, the state of a pass, the `checker` that every check is a method of, selection of analysis targets, and reporting. It is the package's declscope core. Keep `checker` independent of `analysis.Pass`, and change its context by copying it.
 - `internal/analyzer/protect.go`: Collection and lookup of protected types, and cross-package object facts.
+- `internal/analyzer/permission.go`: The set of direct uses (construct, extract, scale) that a function may make of each protected type.
+- `internal/analyzer/crossing.go`: The crossings of protected type boundaries that a conversion makes, and the report of the first one without permission (`GOV001` or `GOV002`).
 - `internal/analyzer/walk.go`: The AST walk that finds construction, conversions, and operations and hands each to its check.
-- `internal/analyzer/conversion.go`: Checks of explicit and implicit conversions (`GOV001` and `GOV002`), including conversions that share storage and untyped values converted to a protected type.
+- `internal/analyzer/conversion.go`: Lists the crossings of explicit and implicit conversions, including conversions that share storage, in the order they are reported, and checks untyped values converted to a protected type.
 - `internal/analyzer/operation.go`: Checks of operations and comparisons with untyped constants (`GOV003`), including scaling.
 - `internal/analyzer/untyped.go`: Detection of untyped expressions from their syntax.
 - `internal/analyzer/builtin.go`: Recognition of built-in calls.
@@ -28,7 +30,7 @@ govo is a linter that checks direct construction, extraction of internal represe
 ## Tools and setup
 
 - The minimum Go version is `1.27.0`, as specified in `go.mod`. CI checks only Go 1.27; all Go jobs set up Go from `go.mod` with `go-version-file`. The `test` job in `check.yaml` uses `GOTOOLCHAIN=local`. The integration-test module also requires Go 1.27.0. Go is not managed through `mise.toml`.
-- `mise.toml` pins Node.js `24.21.0`, pnpm `12.7.0`, golangci-lint `2.13.1`, GoReleaser `2.18.2`, and declscope `0.23.1` (`github:mpyw/declscope`). Run `mise install` as needed. CI does not install tools with mise, except declscope: the `.github/actions/tool-version` composite action reads a tool's version from `mise.toml` with `mise tool --json` and jq, and workflows pass it to the official setup actions (for example, the `lint` jobs pass it to `golangci/golangci-lint-action`, and the `release` job in `release.yaml` passes it to `goreleaser/goreleaser-action`). declscope has no setup action, so the `declscope` job installs only it with `jdx/mise-action` and `install_args`. Change versions only in `mise.toml`.
+- `mise.toml` pins the versions of Node.js, pnpm, golangci-lint, GoReleaser, and declscope (`github:mpyw/declscope`). Run `mise install` as needed. CI does not install tools with mise, except declscope: the `.github/actions/tool-version` composite action reads a tool's version from `mise.toml` with `mise tool --json` and jq, and workflows pass it to the official setup actions (for example, the `lint` jobs pass it to `golangci/golangci-lint-action`, and the `release` job in `release.yaml` passes it to `goreleaser/goreleaser-action`). declscope has no setup action, so the `declscope` job installs only it with `jdx/mise-action` and `install_args`. Change versions only in `mise.toml`.
 - `.agents/skills/` holds the `declscope-adoption` and `declscope-authoring` skills, and `.claude/skills` is a symbolic link to it. They are installed with `mise exec -- declscope skill install`. After updating declscope, run `mise exec -- declscope skill install -f` to update them. Do not edit them by hand.
 - If mise tools are not on PATH, use `mise exec -- <command>`. The presence of configuration does not mean the tools are installed.
 - JavaScript is used for commitlint tooling. When dependencies are needed, use `mise exec -- pnpm install --frozen-lockfile`. Node.js is not required for ordinary Go tests.

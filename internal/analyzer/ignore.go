@@ -27,13 +27,20 @@ type ignoreDirective struct {
 	// target is the declaration, spec, or statement that a directive on its
 	// own line covers. It is invalid for a trailing directive.
 	target inspector.Cursor
-	rules  map[string]bool
-	used   map[string]bool
+	ignoreRules
+	// used holds the rules that the directive suppressed.
+	used map[string]bool
+	file *ast.File
+}
+
+// ignoreRules are the rules that an ignore directive names.
+type ignoreRules struct {
+	// all is set when the directive lists no rule IDs, so it names all rules.
+	all bool
+	// rules holds the valid rule IDs that the directive lists.
+	rules map[string]bool
 	// repeated holds the rule IDs listed more than once, in order.
 	repeated []string
-	all      bool
-	reason   string
-	file     *ast.File
 }
 
 // parseIgnore validates an ignore directive, whose rule IDs are ids, and
@@ -41,36 +48,19 @@ type ignoreDirective struct {
 //
 //declscope:shared // directive.go hands ignore directives to it
 func (s *state) parseIgnore(file *ast.File, comment *ast.Comment, ids, reason string) {
-	ignore := &ignoreDirective{
-		pos:      comment.Pos(),
-		end:      comment.End(),
-		line:     s.pass.Fset.Position(comment.Pos()).Line,
-		trailing: s.trailingIgnore(file, comment),
-		file:     file,
-		rules:    make(map[string]bool),
-		used:     make(map[string]bool),
-		reason:   reason,
+	rules, problems := parseIgnoreRules(ids)
+	for _, problem := range problems {
+		s.issue(comment.Pos(), ruleInvalidDirective, problem, file)
 	}
 
-	if ids == "" {
-		ignore.all = true
-	} else {
-		for id := range strings.SplitSeq(ids, ",") {
-			id = strings.TrimSpace(id)
-			switch {
-			case id == ruleUnusedIgnore:
-				// Unused ignore directives are found after suppression.
-				s.issue(comment.Pos(), ruleInvalidDirective, fmt.Sprintf("ignore rule %s cannot be suppressed", id), file)
-			case slices.Contains(knownRules, id):
-				if ignore.rules[id] && !slices.Contains(ignore.repeated, id) {
-					ignore.repeated = append(ignore.repeated, id)
-				}
-
-				ignore.rules[id] = true
-			default:
-				s.issue(comment.Pos(), ruleInvalidDirective, fmt.Sprintf("unknown ignore rule %q", id), file)
-			}
-		}
+	ignore := &ignoreDirective{
+		pos:         comment.Pos(),
+		end:         comment.End(),
+		line:        s.pass.Fset.Position(comment.Pos()).Line,
+		trailing:    s.trailingIgnore(file, comment),
+		ignoreRules: rules,
+		used:        make(map[string]bool),
+		file:        file,
 	}
 
 	if !ignore.trailing {
@@ -83,11 +73,41 @@ func (s *state) parseIgnore(file *ast.File, comment *ast.Comment, ids, reason st
 		ignore.target = target
 	}
 
-	if ignore.reason == "" && s.config.Ignore.MissingReason == configMissingReasonError {
+	if reason == "" && s.config.Ignore.MissingReason == configMissingReasonError {
 		s.issue(comment.Pos(), ruleMissingReason, "ignore directive has no reason", file)
 	}
 
 	s.ignores = append(s.ignores, ignore)
+}
+
+// parseIgnoreRules parses the comma-separated rule IDs of an ignore
+// directive. It leaves out the invalid ones and returns why each is invalid.
+func parseIgnoreRules(ids string) (parsed ignoreRules, problems []string) {
+	if ids == "" {
+		return ignoreRules{all: true}, nil
+	}
+
+	parsed.rules = make(map[string]bool)
+
+	for id := range strings.SplitSeq(ids, ",") {
+		id = strings.TrimSpace(id)
+
+		switch {
+		case id == ruleUnusedIgnore:
+			// Unused ignore directives are found after suppression.
+			problems = append(problems, fmt.Sprintf("ignore rule %s cannot be suppressed", id))
+		case !slices.Contains(knownRules, id):
+			problems = append(problems, fmt.Sprintf("unknown ignore rule %q", id))
+		case parsed.rules[id]:
+			if !slices.Contains(parsed.repeated, id) {
+				parsed.repeated = append(parsed.repeated, id)
+			}
+		default:
+			parsed.rules[id] = true
+		}
+	}
+
+	return parsed, problems
 }
 
 // trailingIgnore reports whether code precedes the ignore directive comment
@@ -165,24 +185,18 @@ func ignoreCandidates(parent inspector.Cursor, list edge.Kind) iter.Seq[inspecto
 	}
 }
 
-// applyIgnores reports whether an ignore directive suppresses problem, and
-// records the use in every directive that does.
+// suppress reports whether an ignore directive suppresses problem, which is
+// on line, and records the use in every directive that does.
 //
 //declscope:shared // analyzer.go asks it before reporting each issue
-func (s *state) applyIgnores(problem issue) bool {
+func (l ignoreList) suppress(problem issue, line int) bool {
 	suppressed := false
 
-	for _, ignore := range s.ignores {
-		if ignore.file != problem.file || (!ignore.all && !ignore.rules[problem.rule]) {
-			continue
+	for _, ignore := range l {
+		if ignore.file == problem.file && ignore.names(problem.rule) && ignore.covers(problem.pos, line) {
+			ignore.used[problem.rule] = true
+			suppressed = true
 		}
-
-		if !s.ignoreApplies(ignore, problem.pos) {
-			continue
-		}
-
-		ignore.used[problem.rule] = true
-		suppressed = true
 	}
 
 	return suppressed
@@ -200,7 +214,7 @@ func (s *state) reportUnusedIgnores() {
 
 		// A redundant directive or rule is reported as redundant, not as
 		// unused, since removing it is the fix either way.
-		redundantAll, redundantRules := s.redundantIgnore(i)
+		redundantAll, redundantRules := s.ignores.redundant(i)
 
 		if ignore.all && len(ignore.used) == 0 && redundantAll == "" {
 			s.report(ignore.pos, ruleUnusedIgnore, "unused ignore directive")
@@ -226,7 +240,7 @@ func (s *state) reportRedundantIgnores() {
 			continue
 		}
 
-		redundantAll, redundantRules := s.redundantIgnore(i)
+		redundantAll, redundantRules := s.ignores.redundant(i)
 		if redundantAll != "" {
 			s.report(ignore.pos, ruleRedundantDirective, redundantAll)
 		}
@@ -237,7 +251,7 @@ func (s *state) reportRedundantIgnores() {
 	}
 }
 
-// redundantIgnore returns why the i-th ignore directive is redundant as a
+// redundant returns why the i-th ignore directive is redundant as a
 // whole, or "" if it is not, and why each of its redundant rule IDs is.
 // Listed rule IDs take precedence over targeting all rules, so a directive
 // that targets all rules is redundant beside a directive for the same
@@ -245,8 +259,8 @@ func (s *state) reportRedundantIgnores() {
 // directive for the same target that targets all rules. A listed rule ID
 // is redundant after another directive for the same target that lists it,
 // and when it is listed more than once.
-func (s *state) redundantIgnore(i int) (string, map[string]string) {
-	ignore := s.ignores[i]
+func (l ignoreList) redundant(i int) (string, map[string]string) {
+	ignore := l[i]
 	rules := make(map[string]string)
 
 	for _, rule := range ignore.repeated {
@@ -255,7 +269,7 @@ func (s *state) redundantIgnore(i int) (string, map[string]string) {
 
 	all := ""
 
-	for j, other := range s.ignores {
+	for j, other := range l {
 		if j == i || ignore.trailing || other.trailing || other.target != ignore.target {
 			continue
 		}
@@ -279,9 +293,16 @@ func (s *state) redundantIgnore(i int) (string, map[string]string) {
 	return all, rules
 }
 
-func (s *state) ignoreApplies(ignore *ignoreDirective, pos token.Pos) bool {
+// names reports whether rule is one of r.
+func (r ignoreRules) names(rule string) bool {
+	return r.all || r.rules[rule]
+}
+
+// covers reports whether a diagnostic at pos, which is on line, is in the
+// code that the directive applies to.
+func (ignore *ignoreDirective) covers(pos token.Pos, line int) bool {
 	if ignore.trailing {
-		return s.pass.Fset.Position(pos).Line == ignore.line
+		return line == ignore.line
 	}
 
 	if !ignore.target.Valid() {

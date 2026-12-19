@@ -25,129 +25,185 @@ const (
 
 const directivePrefix = "//govo:"
 
-// parseDirective splits a //govo: comment into its command, its arguments,
-// and the reason that follows them in the golangci-lint "// reason" form.
-//
-//declscope:shared // protect.go finds protect directives with it
-func parseDirective(text string) (command, args, reason string, ok bool) {
-	body, ok := strings.CutPrefix(text, directivePrefix)
-	if !ok {
-		return "", "", "", false
-	}
-
-	body, reason, _ = strings.Cut(body, "//")
-	reason = strings.TrimSpace(reason)
-
-	body = strings.TrimSpace(body)
-	if i := strings.IndexFunc(body, unicode.IsSpace); i >= 0 {
-		return body[:i], strings.TrimSpace(body[i:]), reason, true
-	}
-
-	return body, "", reason, true
+// directive is a //govo: comment split into its parts.
+type directive struct {
+	//declscope:shared // protect.go finds protect directives by it
+	command string
+	//declscope:shared // protect.go accepts protect directives without arguments
+	args string
+	// reason is the text after the arguments in the golangci-lint
+	// "// reason" form.
+	reason string
 }
 
-// collectDirectives validates the directives of f and records the
-// permissions and ignore directives they declare.
+// parseDirective parses the comment text, and reports whether it is a
+// directive.
 //
-//declscope:shared // analyzer.go runs it for each file
-func (s *state) collectDirectives(f *ast.File) {
-	// A scalar directive depends on the factory permission that the markers
-	// of its function grant, wherever they appear in the doc comment.
-	type scalar struct {
-		fn      *ast.FuncDecl
-		comment *ast.Comment
+//declscope:shared // protect.go finds protect directives with it
+func parseDirective(text string) (directive, bool) {
+	body, ok := strings.CutPrefix(text, directivePrefix)
+	if !ok {
+		return directive{}, false
 	}
 
+	body, reason, _ := strings.Cut(body, "//")
+	d := directive{command: strings.TrimSpace(body), reason: strings.TrimSpace(reason)}
+
+	if i := strings.IndexFunc(d.command, unicode.IsSpace); i >= 0 {
+		d.command, d.args = d.command[:i], strings.TrimSpace(d.command[i:])
+	}
+
+	return d, true
+}
+
+// funcDirective is a factory, converter, op, or scalar directive.
+type funcDirective struct {
+	directive
+	comment *ast.Comment
+	// fn is the function that the directive is attached to, or nil when
+	// comment is not in a function's doc comment.
+	fn *ast.FuncDecl
+}
+
+// directiveMarker is a protected type that a valid funcDirective names.
+type directiveMarker struct {
+	funcDirective
+	p *protectedType
+}
+
+// collectDirectives validates the directives of f, records its ignore
+// directives, and returns the permissions that the others grant to each
+// function.
+//
+//declscope:shared // analyzer.go runs it for each file
+func (s *state) collectDirectives(f *ast.File) map[*ast.FuncDecl]permissionGrant {
 	var (
-		scalars []scalar
+		scalars []funcDirective
 		markers []directiveMarker
 	)
 
 	funcs := directiveFuncDocs(f)
 
 	for _, group := range f.Comments {
-		fn := funcs[group]
-
 		for _, comment := range group.List {
-			command, args, reason, ok := parseDirective(comment.Text)
+			parsed, ok := parseDirective(comment.Text)
 			if !ok {
 				continue
 			}
 
-			switch command {
+			d := funcDirective{directive: parsed, comment: comment, fn: funcs[group]}
+
+			switch d.command {
 			case directiveProtect:
-				if args != "" {
+				if d.args != "" {
 					s.issue(comment.Pos(), ruleInvalidDirective, "protect does not accept arguments", f)
 				}
 
-				if !s.protectAttached(comment) {
+				if !s.protects.comments[comment] {
 					s.issue(comment.Pos(), ruleInvalidDirective, "protect is not attached to a type declaration", f)
 				}
 			case directiveFactory, directiveConverter, directiveOp:
-				markers = append(markers, s.validateMarkerDirective(f, fn, comment, command, args)...)
+				markers = append(markers, s.validateDirective(f, d, func(p *protectedType) string {
+					sig := s.pass.TypesInfo.TypeOf(d.fn.Name).(*types.Signature)
+					return directiveShapeProblem(d.command, sig, p)
+				})...)
 			case directiveScalar:
-				scalars = append(scalars, scalar{fn: fn, comment: comment})
+				scalars = append(scalars, d)
 			case directiveIgnore:
-				s.parseIgnore(f, comment, args, reason)
+				s.parseIgnore(f, comment, d.args, d.reason)
 			default:
-				s.issue(comment.Pos(), ruleInvalidDirective, fmt.Sprintf("unknown govo directive %q", command), f)
+				s.issue(comment.Pos(), ruleInvalidDirective, fmt.Sprintf("unknown govo directive %q", d.command), f)
 			}
 		}
 	}
 
-	for _, sc := range scalars {
-		_, args, _, _ := parseDirective(sc.comment.Text)
-		markers = append(markers, s.validateScalarDirective(f, sc.fn, sc.comment, args)...)
+	// A scalar directive depends on the permission that the markers of its
+	// function grant, wherever they appear in the doc comment.
+	granted := directiveGrants(markers)
+	for _, d := range scalars {
+		markers = append(markers, s.validateDirective(f, d, func(p *protectedType) string {
+			return directiveScalarProblem(p, granted[d.fn][p])
+		})...)
 	}
 
-	s.reportRedundantDirectives(f, markers)
+	for _, r := range redundantDirectives(markers) {
+		s.issue(r.comment.Pos(), ruleRedundantDirective, r.message, f)
+	}
+
+	return directiveGrants(markers)
 }
 
-// directiveMarker is a protected type that a valid factory, converter, op,
-// or scalar directive names for its function.
-type directiveMarker struct {
-	fn      *ast.FuncDecl
+// directivePermission returns the permission that a directive with command
+// grants for the types it names.
+func directivePermission(command string) permission {
+	switch command {
+	case directiveFactory:
+		return permissionConstruct
+	case directiveConverter:
+		return permissionExtract
+	case directiveOp:
+		return permissionConstruct | permissionExtract
+	case directiveScalar:
+		return permissionScale
+	}
+
+	return 0
+}
+
+// directiveGrants returns the permissions that markers grant to each
+// function.
+func directiveGrants(markers []directiveMarker) map[*ast.FuncDecl]permissionGrant {
+	grants := make(map[*ast.FuncDecl]permissionGrant)
+
+	for _, m := range markers {
+		if grants[m.fn] == nil {
+			grants[m.fn] = make(permissionGrant)
+		}
+
+		grants[m.fn][m.p] |= directivePermission(m.command)
+	}
+
+	return grants
+}
+
+// directiveRedundancy says why the directive in comment is redundant for
+// one of the types it names.
+type directiveRedundancy struct {
 	comment *ast.Comment
-	command string
-	p       *protectedType
+	message string
 }
 
-// reportRedundantDirectives reports the types that a directive names for a
+// redundantDirectives returns the types that a directive names for a
 // function whose other directives already grant the same permission: a
 // marker or scalar that repeats the same type, and a factory or converter
 // of a type that an op of the function names. The markers of each command
-// are in source order, so the later of two repetitions is reported.
-func (s *state) reportRedundantDirectives(f *ast.File, markers []directiveMarker) {
-	type named struct {
-		comment *ast.Comment
-		p       *protectedType
-	}
-
-	reported := make(map[named]bool)
+// are in source order, so the later of two repetitions is returned. Each
+// type is returned at most once per directive.
+func redundantDirectives(markers []directiveMarker) []directiveRedundancy {
+	var redundant []directiveRedundancy
 
 	for i, m := range markers {
-		if reported[named{m.comment, m.p}] {
-			continue
-		}
-
 		same := func(command string) func(directiveMarker) bool {
 			return func(o directiveMarker) bool { return o.fn == m.fn && o.p == m.p && o.command == command }
 		}
 
-		var msg string
+		r := directiveRedundancy{comment: m.comment}
 
 		switch {
 		case (m.command == directiveFactory || m.command == directiveConverter) && slices.ContainsFunc(markers, same(directiveOp)):
-			msg = fmt.Sprintf("%s: %s is already permitted by op %[2]s", m.command, m.p.name.Name())
+			r.message = fmt.Sprintf("%s: %s is already permitted by op %[2]s", m.command, m.p.name.Name())
 		case slices.ContainsFunc(markers[:i], same(m.command)):
-			msg = fmt.Sprintf("%s: %s is named more than once for this function", m.command, m.p.name.Name())
+			r.message = fmt.Sprintf("%s: %s is named more than once for this function", m.command, m.p.name.Name())
 		default:
 			continue
 		}
 
-		reported[named{m.comment, m.p}] = true
-		s.issue(m.comment.Pos(), ruleRedundantDirective, msg, f)
+		if !slices.Contains(redundant, r) {
+			redundant = append(redundant, r)
+		}
 	}
+
+	return redundant
 }
 
 // directiveFuncDocs maps the doc comment of each function declared in f
@@ -165,122 +221,86 @@ func directiveFuncDocs(f *ast.File) map[*ast.CommentGroup]*ast.FuncDecl {
 	return funcs
 }
 
-// directiveTargets returns the protected types that a function directive
-// names. fn is the function that the directive is attached to, or nil when
-// its comment is not a function's doc comment. It reports the directive and
-// returns false when either cannot be determined. A name that is not a
-// protected type declared in f is reported and left out of the result.
-func (s *state) directiveTargets(f *ast.File, fn *ast.FuncDecl, comment *ast.Comment, command, args string) ([]*protectedType, bool) {
-	if fn == nil {
-		s.issue(comment.Pos(), ruleInvalidDirective, command+" requires a function or method", f)
-		return nil, false
+// validateDirective returns the types that d, a directive in f, names and
+// that problem accepts. problem returns why d cannot apply to a type, or ""
+// if it can. Each type that is left out is reported.
+func (s *state) validateDirective(f *ast.File, d funcDirective, problem func(*protectedType) string) []directiveMarker {
+	if d.fn == nil {
+		s.issue(d.comment.Pos(), ruleInvalidDirective, d.command+" requires a function or method", f)
+		return nil
 	}
 
-	protected := s.protectedIn(f)
+	protected := s.protects.byFile[f]
 
-	var names []string
+	names := strings.Fields(d.args)
+	if len(names) == 0 {
+		if len(protected) != 1 {
+			s.issue(d.comment.Pos(), ruleInvalidDirective, d.command+" requires a type name unless this file declares exactly one protected type", f)
+			return nil
+		}
 
-	if args != "" {
-		names = strings.Fields(args)
-	} else if len(protected) == 1 {
 		names = []string{protected[0].name.Name()}
-	} else {
-		s.issue(comment.Pos(), ruleInvalidDirective, command+" requires a type name unless this file declares exactly one protected type", f)
-		return nil, false
 	}
 
+	// The names are resolved before any type is checked, so unknown names
+	// are reported first.
 	var targets []*protectedType
 
 	for _, name := range names {
 		i := slices.IndexFunc(protected, func(p *protectedType) bool { return p.name.Name() == name })
 		if i < 0 {
-			s.issue(comment.Pos(), ruleInvalidDirective, fmt.Sprintf("%s: %s is not a protected type declared in this file", command, name), f)
+			s.issue(d.comment.Pos(), ruleInvalidDirective, fmt.Sprintf("%s: %s is not a protected type declared in this file", d.command, name), f)
 			continue
 		}
 
 		targets = append(targets, protected[i])
 	}
 
-	return targets, true
-}
-
-// validateMarkerDirective checks the shape of a function marked as a factory,
-// converter, or op of each named type and grants the permission for each
-// type that passes. An op both constructs and extracts, so it must pass
-// the checks of both a factory and a converter. It returns the types that
-// pass.
-func (s *state) validateMarkerDirective(f *ast.File, fn *ast.FuncDecl, comment *ast.Comment, command, args string) []directiveMarker {
-	targets, ok := s.directiveTargets(f, fn, comment, command, args)
-	if !ok {
-		return nil
-	}
-
-	sig, _ := s.pass.TypesInfo.TypeOf(fn.Name).(*types.Signature)
-	if sig == nil {
-		return nil
-	}
-
 	var markers []directiveMarker
 
 	for _, p := range targets {
-		if command != directiveFactory && !directiveFuncAccepts(sig, p) {
-			s.issue(comment.Pos(), ruleInvalidDirective, fmt.Sprintf("%s: %s is not accepted by this API", command, p.name.Name()), f)
+		if message := problem(p); message != "" {
+			s.issue(d.comment.Pos(), ruleInvalidDirective, d.command+": "+message, f)
 			continue
 		}
 
-		if command != directiveConverter && !directiveFuncReturns(sig, p) {
-			s.issue(comment.Pos(), ruleInvalidDirective, fmt.Sprintf("%s: %s is not returned by this API", command, p.name.Name()), f)
-			continue
-		}
-
-		g := s.grants[fn]
-		if g == nil {
-			g = &grant{
-				construct: make(map[*protectedType]bool),
-				extract:   make(map[*protectedType]bool),
-				scale:     make(map[*protectedType]bool),
-			}
-			s.grants[fn] = g
-		}
-
-		g.construct[p] = g.construct[p] || command != directiveConverter
-		g.extract[p] = g.extract[p] || command != directiveFactory
-
-		markers = append(markers, directiveMarker{fn: fn, comment: comment, command: command, p: p})
+		markers = append(markers, directiveMarker{funcDirective: d, p: p})
 	}
 
 	return markers
 }
 
-// validateScalarDirective checks a scalar directive, which permits untyped constants
-// as scalars that multiply or divide the named numeric types. Scaling
-// yields a new value, so the function must be permitted to construct each
-// type, as a factory or op of it. It returns the types that pass.
-func (s *state) validateScalarDirective(f *ast.File, fn *ast.FuncDecl, comment *ast.Comment, args string) []directiveMarker {
-	targets, ok := s.directiveTargets(f, fn, comment, directiveScalar, args)
-	if !ok {
-		return nil
+// directiveShapeProblem returns why a function with signature sig cannot be
+// a factory, converter, or op of p, as command says, or "" if it can. A
+// function that extracts must accept p and one that constructs must return
+// it.
+func directiveShapeProblem(command string, sig *types.Signature, p *protectedType) string {
+	granted := directivePermission(command)
+
+	switch {
+	case granted.includes(permissionExtract) && !directiveFuncAccepts(sig, p):
+		return p.name.Name() + " is not accepted by this API"
+	case granted.includes(permissionConstruct) && !directiveFuncReturns(sig, p):
+		return p.name.Name() + " is not returned by this API"
 	}
 
-	var markers []directiveMarker
+	return ""
+}
 
-	for _, p := range targets {
-		if basic, ok := p.name.Type().Underlying().(*types.Basic); !ok || basic.Info()&types.IsNumeric == 0 {
-			s.issue(comment.Pos(), ruleInvalidDirective, fmt.Sprintf("%s: %s does not have a numeric underlying type", directiveScalar, p.name.Name()), f)
-			continue
-		}
-
-		g := s.grants[fn]
-		if g == nil || !g.construct[p] {
-			s.issue(comment.Pos(), ruleInvalidDirective, fmt.Sprintf("%s: this API is not a factory or op of %s", directiveScalar, p.name.Name()), f)
-			continue
-		}
-
-		g.scale[p] = true
-		markers = append(markers, directiveMarker{fn: fn, comment: comment, command: directiveScalar, p: p})
+// directiveScalarProblem returns why a function that has the permission
+// granted for p cannot be a scalar of p, or "" if it can. Scaling yields a
+// new value of a numeric type, so the function must be permitted to
+// construct it.
+func directiveScalarProblem(p *protectedType, granted permission) string {
+	if basic, ok := p.name.Type().Underlying().(*types.Basic); !ok || basic.Info()&types.IsNumeric == 0 {
+		return p.name.Name() + " does not have a numeric underlying type"
 	}
 
-	return markers
+	if !granted.includes(permissionConstruct) {
+		return "this API is not a factory or op of " + p.name.Name()
+	}
+
+	return ""
 }
 
 // directiveFuncReturns reports whether the function a directive is attached

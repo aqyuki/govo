@@ -7,36 +7,38 @@ import (
 	"go/types"
 )
 
-// checkExplicitConversion checks the explicit conversion c to dest.
+// checkExplicitConversion checks the explicit conversion call to dest.
 //
 //declscope:shared // walk.go checks each conversion call with it
-func (s *state) checkExplicitConversion(c *ast.CallExpr, dest types.Type) {
-	source := s.pass.TypesInfo.TypeOf(c.Args[0])
+func (c checker) checkExplicitConversion(call *ast.CallExpr, dest types.Type) {
+	arg := call.Args[0]
+	source := c.info.TypeOf(arg)
 
+	var crossings []crossing
 	if from, to, ok := conversionAliases(source, dest); ok {
-		s.checkAliasingConversion(ast.Unparen(c.Fun).Pos(), from, to)
-		return
+		crossings = c.aliasingConversionCrossings(from, to)
+	} else {
+		crossings = c.explicitConversionCrossings(source, dest, untyped(c.info, arg))
 	}
 
-	pd, ps := s.protected(dest), s.protected(source)
-	if pd != nil && ps != nil && types.Identical(dest, source) && !s.untyped(c.Args[0]) {
-		return
+	c.checkCrossings(ast.Unparen(call.Fun).Pos(), "direct", crossings)
+}
+
+// explicitConversionCrossings returns the crossings of an explicit
+// conversion from source to dest that copies the value. go/types records
+// the contextual type of an untyped operand, as in Code("ABC"), so source
+// is then not a type that the conversion extracts from.
+func (c checker) explicitConversionCrossings(source, dest types.Type, untypedSource bool) []crossing {
+	if !untypedSource && types.Identical(source, dest) {
+		return nil
 	}
 
-	if pd != nil && !s.mayConstruct(pd) {
-		s.constructionIssue(ast.Unparen(c.Fun).Pos(), "direct", dest)
-		return
+	crossings := c.crossings(permissionConstruct, dest)
+	if untypedSource || types.IsInterface(dest) {
+		return crossings
 	}
 
-	// go/types records the contextual type of an untyped operand, as in
-	// Code("ABC"), which extracts nothing.
-	if ps == nil || s.untyped(c.Args[0]) || s.mayExtract(ps) {
-		return
-	}
-
-	if _, ok := dest.Underlying().(*types.Interface); !ok {
-		s.extractionIssue(ast.Unparen(c.Fun).Pos(), "direct", source)
-	}
+	return append(crossings, c.crossings(permissionExtract, source)...)
 }
 
 // conversionAliases reports whether a conversion from source to dest yields a pointer
@@ -64,42 +66,28 @@ func conversionAliases(source, dest types.Type) (from, to types.Type, ok bool) {
 	return nil, nil, false
 }
 
-// checkAliasingConversion checks a conversion that makes the storage of a value
-// of type from accessible as type to. Reads and writes through the result
-// cross the type boundary in both directions, so each protected type
-// involved needs both a factory and a converter. Construction is reported
-// first, as for other conversions.
-func (s *state) checkAliasingConversion(pos token.Pos, from, to types.Type) {
+// aliasingConversionCrossings returns the crossings of a conversion that
+// makes the storage of a value of type from accessible as type to. Reads
+// and writes through the result cross the type boundary in both directions,
+// so each protected type involved needs both a factory and a converter.
+func (c checker) aliasingConversionCrossings(from, to types.Type) []crossing {
 	if types.Identical(from, to) {
-		return
+		return nil
 	}
 
-	involved := []types.Type{to, from}
-	for _, t := range involved {
-		if p := s.protected(t); p != nil && !s.mayConstruct(p) {
-			s.constructionIssue(pos, "direct", t)
-			return
-		}
-	}
-
-	for _, t := range involved {
-		if p := s.protected(t); p != nil && !s.mayExtract(p) {
-			s.extractionIssue(pos, "direct", t)
-			return
-		}
-	}
+	return append(c.crossings(permissionConstruct, to, from), c.crossings(permissionExtract, to, from)...)
 }
 
 // directConversionTo reports whether expr is an explicit conversion to target.
 //
 //declscope:shared // walk.go accepts protected constants declared this way
-func (s *state) directConversionTo(expr ast.Expr, target types.Type) bool {
+func directConversionTo(info *types.Info, expr ast.Expr, target types.Type) bool {
 	call, ok := ast.Unparen(expr).(*ast.CallExpr)
 	if !ok {
 		return false
 	}
 
-	tv, ok := s.pass.TypesInfo.Types[call.Fun]
+	tv, ok := info.Types[call.Fun]
 
 	return ok && tv.IsType() && types.Identical(tv.Type, target)
 }
@@ -107,63 +95,62 @@ func (s *state) directConversionTo(expr ast.Expr, target types.Type) bool {
 // checkImplicitConversion checks expr where its value is implicitly converted to target.
 //
 //declscope:shared // walk.go and operation.go check implicitly converted values with it
-func (s *state) checkImplicitConversion(expr ast.Expr, target types.Type, rule string) {
-	s.checkUntypedConversion(expr, target, rule)
-	s.checkAssignedConversion(expr.Pos(), s.pass.TypesInfo.TypeOf(expr), target)
+func (c checker) checkImplicitConversion(expr ast.Expr, target types.Type, rule string) {
+	c.checkUntypedConversion(expr, target, rule)
+	c.checkAssignedConversion(expr.Pos(), c.info.TypeOf(expr), target)
 }
 
 // checkTupleConversion checks the values of a multi-valued expression, such as a
 // call or a comma-ok expression, where they are assigned to targets.
 //
 //declscope:shared // walk.go checks multi-valued assignments, calls, and returns
-func (s *state) checkTupleConversion(expr ast.Expr, targets []types.Type) {
-	tuple, ok := s.pass.TypesInfo.TypeOf(expr).(*types.Tuple)
+func (c checker) checkTupleConversion(expr ast.Expr, targets []types.Type) {
+	tuple, ok := c.info.TypeOf(expr).(*types.Tuple)
 	if !ok {
 		return
 	}
 
 	for i := 0; i < tuple.Len() && i < len(targets); i++ {
-		s.checkAssignedConversion(expr.Pos(), tuple.At(i).Type(), targets[i])
+		c.checkAssignedConversion(expr.Pos(), tuple.At(i).Type(), targets[i])
 	}
 }
 
-// checkAssignedConversion checks the implicit conversion of a value of type source to
-// target. A value of an unnamed array, slice, or map type is assignable to
-// a defined type with the same underlying type and vice versa, so it
-// constructs or extracts a protected type without a conversion. As with an
-// explicit conversion, marked functions are trusted.
-func (s *state) checkAssignedConversion(pos token.Pos, source, target types.Type) {
+// checkAssignedConversion checks the implicit conversion of a value of type
+// source to target.
+func (c checker) checkAssignedConversion(pos token.Pos, source, target types.Type) {
+	c.checkCrossings(pos, "implicit", c.assignedConversionCrossings(source, target))
+}
+
+// assignedConversionCrossings returns the crossings of the implicit
+// conversion of a value of type source to target. A value of an unnamed
+// array, slice, or map type is assignable to a defined type with the same
+// underlying type and vice versa, so it constructs or extracts a protected
+// type without a conversion.
+func (c checker) assignedConversionCrossings(source, target types.Type) []crossing {
 	if source == nil || target == nil || types.Identical(source, target) || !types.Identical(source.Underlying(), target.Underlying()) {
-		return
+		return nil
 	}
 
-	if p := s.protected(target); p != nil {
-		if !s.mayConstruct(p) {
-			s.constructionIssue(pos, "implicit", target)
-		}
-
-		return
+	if constructs := c.crossings(permissionConstruct, target); len(constructs) > 0 {
+		return constructs
 	}
 
-	if p := s.protected(source); p != nil && !s.mayExtract(p) {
-		s.extractionIssue(pos, "implicit", source)
-	}
+	return c.crossings(permissionExtract, source)
 }
 
 // checkUntypedConversion reports expr when it is untyped and target is a
 // protected type, so that its value becomes a value of that type.
 //
 //declscope:shared // walk.go checks arguments that copy elements with it
-func (s *state) checkUntypedConversion(expr ast.Expr, target types.Type, rule string) {
-	p := s.protected(target)
-	if p == nil || !s.untyped(expr) {
+func (c checker) checkUntypedConversion(expr ast.Expr, target types.Type, rule string) {
+	if c.protects.lookup(target) == nil || !untyped(c.info, expr) {
 		return
 	}
 
 	kind := "expression"
-	if s.pass.TypesInfo.Types[expr].Value != nil {
+	if c.info.Types[expr].Value != nil {
 		kind = "constant"
 	}
 
-	s.issue(expr.Pos(), rule, fmt.Sprintf("untyped %s used as protected type %s", kind, typeString(target)), s.current)
+	c.issue(expr.Pos(), rule, fmt.Sprintf("untyped %s used as protected type %s", kind, typeString(target)))
 }
