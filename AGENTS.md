@@ -23,6 +23,7 @@ govo is a linter that checks direct construction, extraction of internal represe
 - `internal/analyzer/ignore.go`: `ignore` directives: their targets, suppression, and unused ignores.
 - `internal/analyzer/config.go`: YAML configuration loading and validation.
 - `internal/analyzer/testdata/src/{a,b,c}`: Inputs for `analysistest`. `// want` specifies expected diagnostics and facts. `c` runs with `ignore.missing-reason: error`.
+- `internal/analyzer/{expression,collection,suppression}_test.go`: Property tests, which use `pgregory.net/rapid` to generate code along with the diagnostics it must receive: untyped expressions at each syntactic position and for each way to declare a type, values of array, slice, and map types, and the range of an `ignore` directive. `snippet_test.go` holds the positions and the choices they share, and `harness_test.go` analyzes generated code in memory.
 - `cmd/govo/integration_test.go` and `cmd/govo/testdata/mod`: Integration tests that build the command and run it standalone and through `go vet -vettool` against a separate module. `go test -short` skips them.
 - `docs/spec.md`: The detailed detection specification. Read the relevant sections before changing behavior.
 - `README.md`: User-facing usage and development instructions.
@@ -64,6 +65,8 @@ go run ./cmd/govo ./...
 
 When changing CLI or vettool integration, extend `TestIntegration` and, as needed, build a binary in a temporary directory and also check with `go vet -vettool=/absolute/path/to/govo ./...`. Run local checks with Go 1.27, matching CI; the integration tests inherit `GOTOOLCHAIN` when it is set. When using the same configuration across multiple packages, pass an absolute path to `-config`.
 
+To search for rarer failures, run the property tests with more inputs, as in `go test ./internal/analyzer -run 'TestExpression|TestCollection|TestSuppression' -rapid.checks=5000`. Rapid saves failing inputs in `internal/analyzer/testdata/rapid`, which Git ignores.
+
 For documentation-only changes, check references, commands, and consistency with configuration. If validation cannot be performed, report the reason and the items that remain unverified.
 
 ## declscope
@@ -88,6 +91,7 @@ declscope treats each file as a namespace. `.declscope.yaml` enables the naming 
 ## Tests and scope of changes
 
 - For diagnostic fixes, add `analysistest` fixtures and verify both violations and allowed cases. Include relevant cases when changes involve file boundaries, package boundaries, aliases, or suppression.
+- When adding a syntactic position where values are converted, add it to `snippetPositions` in `internal/analyzer/snippet_test.go`. Choose among alternatives with `snippetIndex` or `snippetChoice`, because `rapid.SampledFrom` and `rapid.IntRange` favor the first ones. Do not narrow a generator to make a failure go away.
 - Fixtures contain intentional violations and generated-file headers. Do not fix them as ordinary production code or remove `// want` comments. Verify expectations even when formatting changes comment positions.
 - Extend existing table-driven tests for configuration or CLI behavior. Preserve cleanup in tests that modify `configPath` or the current working directory, and do not casually parallelize tests that handle shared state.
 - When changing user-visible behavior, update `docs/spec.md` and `README.md` as needed. Do not change unrelated code or the user's working changes.
