@@ -5,6 +5,7 @@ go 1.27.0
 require (
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/tools v0.53.0
+	pgregory.net/rapid v1.3.0
 )
 
 require (

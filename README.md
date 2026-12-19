@@ -310,7 +310,15 @@ mise exec -- declscope shrink ./...
 mise exec -- declscope ./...
 ```
 
-`golangci-lint run` checks the standard linters plus `modernize` and `wsl_v5`, and also reports formatting differences from gofmt, goimports, gofumpt, and gci. `golangci-lint fmt` applies those formatters. `go test ./...` includes integration tests that build govo and run it both standalone and through `go vet -vettool`; use `go test -short ./...` to skip them. [declscope](https://github.com/mpyw/declscope) checks that each declaration is used only where its scope allows, with each file as a namespace, and that names carry their file's namespace. `.declscope.yaml` configures it. Run `declscope shrink` before `declscope`. CI runs the tests, `go vet ./...`, `golangci-lint run`, and both declscope commands on pull requests using only Go 1.27, as specified in `go.mod`.
+`golangci-lint run` checks the standard linters plus `modernize` and `wsl_v5`, and also reports formatting differences from gofmt, goimports, gofumpt, and gci. `golangci-lint fmt` applies those formatters. `go test ./...` includes integration tests that build govo and run it both standalone and through `go vet -vettool`; use `go test -short ./...` to skip them. It also includes property tests and checks against the cases exported from the Quint model. [declscope](https://github.com/mpyw/declscope) checks that each declaration is used only where its scope allows, with each file as a namespace, and that names carry their file's namespace. `.declscope.yaml` configures it. Run `declscope shrink` before `declscope`. CI runs the tests, `go vet ./...`, `golangci-lint run`, and both declscope commands on pull requests using only Go 1.27, as specified in `go.mod`.
+
+[`spec`](spec) holds a [Quint](https://quint-lang.org) model of the rules for directives, conversions, and suppression in the detection specification. After changing it, run the following commands. The last one exports the cases that `go test` compares with govo to `internal/analyzer/testdata/model`. CI runs them as well.
+
+```sh
+mise exec -- quint test spec/casesTest.qnt
+mise exec -- quint run spec/annotations.qnt --max-samples 20000 --max-steps 12 --verbosity 2
+mise exec -- node spec/export.mjs
+```
 
 ## License
 
