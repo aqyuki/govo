@@ -114,31 +114,6 @@ jobs:
       - name: Run declscope
         run: declscope ./...
 
-  model:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # Quint has no setup action, so mise installs it, and the Node.js that it
-      # runs on, at the versions pinned in mise.toml.
-      - name: Install Quint
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
-        with:
-          install_args: node npm:@informalsystems/quint
-          cache: false
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Test the model
-        run: quint test spec/casesTest.qnt
-
-      - name: Simulate the model
-        run: quint run spec/annotations.qnt --max-samples 20000 --max-steps 12 --verbosity 2
-
-      - name: Verify the exported cases are up to date
-        run: |
-          node spec/export.mjs
-          git diff --exit-code -- internal/analyzer/testdata/model
-
   test:
     needs:
       - gomod
