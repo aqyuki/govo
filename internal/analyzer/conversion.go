@@ -102,6 +102,12 @@ func (c checker) checkTupleConversion(expr ast.Expr, targets []types.Type) {
 	for i, target := range targets {
 		c.checkAssignedConversion(expr.Pos(), tuple.At(i).Type(), target)
 	}
+
+	// The second value of a comma-ok expression is an untyped boolean, for
+	// which go/types records the type that it takes from its target.
+	if c.info.Types[expr].HasOk() {
+		c.checkUntypedValueConversion(expr, targets[1], ruleConstruction)
+	}
 }
 
 func (c checker) checkAssignedConversion(pos token.Pos, source, target types.Type) {
@@ -133,8 +139,16 @@ func (c checker) assignedConversionCrossings(source, target types.Type) []crossi
 //
 //declscope:shared // walk.go checks arguments of built-in functions with it
 func (c checker) checkUntypedConversion(expr ast.Expr, target types.Type, rule string) {
+	if untyped(c.info, expr) {
+		c.checkUntypedValueConversion(expr, target, rule)
+	}
+}
+
+// checkUntypedValueConversion checks an untyped value of expr where it is
+// converted to target.
+func (c checker) checkUntypedValueConversion(expr ast.Expr, target types.Type, rule string) {
 	p := c.protects.lookup(target)
-	if p == nil || c.permission(p).includes(permissionConstructUntyped) || !untyped(c.info, expr) {
+	if p == nil || c.permission(p).includes(permissionConstructUntyped) {
 		return
 	}
 

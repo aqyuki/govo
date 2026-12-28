@@ -192,6 +192,37 @@ func untypedExpressions(u uint, x, y int, f, g a.Flag, n, m a.Number) {
 	_ = f == !g
 }
 
+func numberAndFlag() (a.Number, a.Flag) { return a.First, a.Flag(false) } // want "GOV001: direct construction of protected type Flag"
+
+// The second value of a comma-ok expression is an untyped boolean.
+func commaOK(m map[string]int, ch chan int, v any, flags map[string]a.Flag) {
+	var f a.Flag
+
+	_, f = m["x"]  // want "GOV001: untyped expression used as protected type Flag"
+	_, f = v.(int) // want "GOV001: untyped expression used as protected type Flag"
+	_, f = (<-ch)  // want "GOV001: untyped expression used as protected type Flag"
+
+	select {
+	case _, f = <-ch: // want "GOV001: untyped expression used as protected type Flag"
+	}
+
+	var flag, ok a.Flag = flags["x"] // want "GOV001: untyped expression used as protected type Flag"
+	number, ok := m["x"]             // want "GOV001: untyped expression used as protected type Flag"
+	_, _, _ = flag, number, ok
+
+	var b bool
+	_, b = m["x"]
+	var i any
+	_, i = m["x"]
+	_, found := m["x"]
+	_, _ = m["x"]
+	_, _, _ = b, i, found
+
+	// The values of a call are typed.
+	_, f = numberAndFlag()
+	_ = f
+}
+
 type S struct{ N a.Number }
 
 func elided() {

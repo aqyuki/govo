@@ -90,6 +90,10 @@ func compositeExtraction(codes a.Codes, id a.ID, set a.Set) ([]a.Code, error) {
 	raw, ok = byName["x"] // want "GOV002: implicit extraction from protected type Codes"
 	_ = ok
 
+	var flag a.Flag
+	raw, flag = byName["x"] // want "GOV002: implicit extraction from protected type Codes" "GOV001: untyped expression used as protected type Flag"
+	_ = flag
+
 	//govo:ignore GOV002 // approved extraction
 	raw = codes
 
