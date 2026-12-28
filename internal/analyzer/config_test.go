@@ -13,15 +13,8 @@ import (
 func resetConfigCache(t *testing.T) {
 	t.Helper()
 
-	reset := func() {
-		configCacheMu.Lock()
-		defer configCacheMu.Unlock()
-
-		configCache = make(map[configCacheKey]*configCacheEntry)
-	}
-
-	reset()
-	t.Cleanup(reset)
+	configCache.Clear()
+	t.Cleanup(configCache.Clear)
 }
 
 func TestLoadConfig(t *testing.T) {

@@ -43,9 +43,8 @@ const (
 
 var configPath string
 
-// registerConfigFlag adds the shared configuration flag to the analyzer.
-// Keeping the flag on Analyzer.Flags lets both the standalone command and
-// go vet -vettool pass it through the analysis driver.
+// registerConfigFlag adds the flag to Analyzer.Flags, so that both the
+// standalone command and go vet -vettool pass it through the analysis driver.
 //
 //declscope:shared // analyzer.go registers it on Analyzer
 func registerConfigFlag(flags *flag.FlagSet) {
@@ -66,20 +65,10 @@ type configCacheKey struct {
 	explicit bool
 }
 
-// configCacheEntry holds the result of reading one configuration source.
-type configCacheEntry struct {
-	once   sync.Once
-	config Config
-	err    error
-}
-
-// configCache holds each configuration source read in this process, so the
-// standalone command reads it once rather than once per package. Passes may
-// run concurrently, hence the mutex.
-var (
-	configCacheMu sync.Mutex
-	configCache   = make(map[configCacheKey]*configCacheEntry)
-)
+// configCache maps each configCacheKey to a function that reads the
+// configuration on its first call. The standalone command then reads it once
+// rather than once per package. Passes may run concurrently.
+var configCache sync.Map
 
 // loadConfig reads configuration relative to this process's working
 // directory. go vet starts its vettool once per package in that package's
@@ -101,26 +90,14 @@ func loadConfig() (Config, error) {
 		return Config{}, fmt.Errorf("resolve config path: %w", err)
 	}
 
-	key := configCacheKey{path: path, explicit: explicit}
+	read, _ := configCache.LoadOrStore(
+		configCacheKey{path: path, explicit: explicit},
+		sync.OnceValues(func() (Config, error) { return readConfig(path, explicit) }),
+	)
 
-	configCacheMu.Lock()
-
-	entry, ok := configCache[key]
-	if !ok {
-		entry = &configCacheEntry{}
-		configCache[key] = entry
-	}
-
-	configCacheMu.Unlock()
-
-	entry.once.Do(func() {
-		entry.config, entry.err = readConfig(path, explicit)
-	})
-
-	return entry.config, entry.err
+	return read.(func() (Config, error))()
 }
 
-// readConfig reads the configuration file at the absolute path.
 func readConfig(path string, explicit bool) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -139,7 +116,6 @@ func readConfig(path string, explicit bool) (Config, error) {
 	return config, nil
 }
 
-// decodeConfig decodes and validates the contents of a configuration file.
 func decodeConfig(data []byte) (Config, error) {
 	config := defaultConfig()
 
