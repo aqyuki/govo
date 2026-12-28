@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -23,59 +24,60 @@ func prepareArgs(args []string, analyzerFlags *flag.FlagSet) ([]string, string, 
 		return args, "", nil
 	}
 
-	packageStart := len(args)
-
-	var tags string
-
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			packageStart = i + 1
-			break
-		}
-
-		if !strings.HasPrefix(arg, "-") || arg == "-" {
-			packageStart = i
-			break
-		}
-
-		name, value, inline := splitFlagArg(arg)
-		if !flagArgTakesValue(name, analyzerFlags) {
-			continue
-		}
-
-		if !inline {
-			if i+1 >= len(args) {
-				return nil, "", fmt.Errorf("flag -%s requires a value", name)
-			}
-
-			i++
-			value = args[i]
-		}
-
-		if name == "tags" {
-			tags = strings.Join(strings.FieldsFunc(value, func(r rune) bool {
-				return r == ',' || r == ' ' || r == '\t'
-			}), ",")
-			if tags == "" || strings.HasPrefix(tags, "-") {
-				return nil, "", fmt.Errorf("-tags requires at least one build tag")
-			}
-		}
+	packages, tags, err := splitArgs(args, analyzerFlags)
+	if err != nil {
+		return nil, "", err
 	}
 
-	packages := args[packageStart:]
-	if len(packages) > 0 && packages[0] == "help" {
+	if len(packages) == 0 {
+		return append(slices.Clip(args), "./..."), tags, nil
+	}
+
+	if packages[0] == "help" {
 		return nil, "", errHelpArg
 	}
 
 	for _, pkg := range packages {
 		if strings.HasSuffix(pkg, ".go") {
-			return nil, "", fmt.Errorf(".go file arguments are not supported; specify a package pattern")
+			return nil, "", errors.New(".go file arguments are not supported; specify a package pattern")
 		}
 	}
 
-	if len(packages) == 0 {
-		args = append(append([]string(nil), args...), "./...")
+	return args, tags, nil
+}
+
+func splitArgs(args []string, analyzerFlags *flag.FlagSet) (packages []string, tags string, err error) {
+	for len(args) > 0 {
+		arg := args[0]
+		if arg == "--" {
+			return args[1:], tags, nil
+		}
+
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			break
+		}
+
+		args = args[1:]
+
+		name, value, inline := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if !flagArgTakesValue(name, analyzerFlags) {
+			continue
+		}
+
+		if !inline {
+			if len(args) == 0 {
+				return nil, "", fmt.Errorf("flag -%s requires a value", name)
+			}
+
+			value, args = args[0], args[1:]
+		}
+
+		if name == "tags" {
+			tags, err = parseTags(value)
+			if err != nil {
+				return nil, "", err
+			}
+		}
 	}
 
 	return args, tags, nil
@@ -83,25 +85,17 @@ func prepareArgs(args []string, analyzerFlags *flag.FlagSet) ([]string, string, 
 
 // argsFromVet reports whether go vet invoked govo as its vet tool.
 func argsFromVet(args []string) bool {
-	if len(args) == 1 {
-		arg := args[0]
-		if arg == "-flags" || arg == "--flags" || strings.HasPrefix(arg, "-V=") || strings.HasPrefix(arg, "--V=") {
-			return true
-		}
+	if len(args) == 0 {
+		return false
+	}
+
+	last := args[len(args)-1]
+	if len(args) == 1 && (last == "-flags" || last == "--flags" || strings.HasPrefix(last, "-V=") || strings.HasPrefix(last, "--V=")) {
+		return true
 	}
 	// go vet passes the absolute path of its generated vet.cfg as the last
 	// operand. A user's -config path ending in .cfg is not that protocol.
-	return len(args) > 0 && filepath.IsAbs(args[len(args)-1]) && filepath.Base(args[len(args)-1]) == "vet.cfg"
-}
-
-// splitFlagArg splits a flag argument into its name and inline value.
-func splitFlagArg(arg string) (name, value string, inline bool) {
-	name = strings.TrimLeft(arg, "-")
-	if before, after, ok := strings.Cut(name, "="); ok {
-		return before, after, true
-	}
-
-	return name, "", false
+	return filepath.IsAbs(last) && filepath.Base(last) == "vet.cfg"
 }
 
 // flagArgTakesValue reports whether the flag called name takes a value.

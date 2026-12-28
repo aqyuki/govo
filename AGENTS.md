@@ -7,8 +7,9 @@
 govo は、`//govo:protect` を付けた Go の値オブジェクト（Value Object）について、直接構築、内部表現の取り出し、型なし定数との演算を検査するリンターである。`golang.org/x/tools/go/analysis` を使用し、ライブラリと CLI を提供する。
 
 - `govo.go`: 公開 API の `govo.Analyzer`。解析のロジックは internal パッケージに置く。
-- `cmd/govo/main.go`: `singlechecker` による実行と、ビルドタグの適用。
+- `cmd/govo/main.go`: `singlechecker` による実行。
 - `cmd/govo/arg.go`: パッケージの引数がない場合の `./...` の補完、パッケージ引数の検証、vettool プロトコルの判別。
+- `cmd/govo/tag.go`: `-tags` の解釈と、パッケージの読み込みへの適用。
 - `cmd/govo/usage.go`: 解析ドライバーのヘルプを置き換える govo 自身のヘルプ。`arg.go` が受け付けるフラグ、および `README.md` の「CLI の使い方」と一致させる。
 - `internal/analyzer/analyzer.go`: `Analyzer`、パスの状態（`state`）、すべての検査をメソッドとして持つ `checker`、解析対象の選択、診断の報告。このパッケージの declscope の core である。`checker` は `analysis.Pass` に依存させない。コンテキストを変えるときは、`checker` をコピーし、そのコピーを変更する。
 - `internal/analyzer/protect.go`: 保護対象の型の収集と検索、およびパッケージをまたぐオブジェクト fact。
