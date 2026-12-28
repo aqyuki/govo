@@ -1,0 +1,28 @@
+name: Set up Go
+description: Set up the Go version in go.mod and cache Go modules, build outputs, and golangci-lint results.
+
+inputs:
+  golangci-lint-version:
+    description: Version of golangci-lint whose results are cached as well. They are not cached when this is empty.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - id: setup-go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        cache: false
+
+    - name: Cache Go modules and build outputs
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+          ${{ inputs.golangci-lint-version && '~/.cache/golangci-lint' }}
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-${{ inputs.golangci-lint-version && format('golangci-lint-{0}-', inputs.golangci-lint-version) }}${{ hashFiles('**/go.sum') }}
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-${{ inputs.golangci-lint-version && format('golangci-lint-{0}-', inputs.golangci-lint-version) }}
+          ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ inputs.golangci-lint-version && format('{0}-', steps.setup-go.outputs.go-version) }}

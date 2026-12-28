@@ -17,22 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - id: setup-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Cache Go modules and build outputs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-
-            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-
+      - uses: ./.github/actions/setup-go
 
       - name: Verify root go.mod and go.sum are tidy
         run: go mod tidy -diff
@@ -44,28 +29,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - id: setup-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
       - id: golangci-lint-version
         uses: ./.github/actions/tool-version
         with:
           tool: golangci-lint
 
-      - name: Cache Go modules, build outputs, and golangci-lint results
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/setup-go
         with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-            ~/.cache/golangci-lint
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-golangci-lint-${{ steps.golangci-lint-version.outputs.version }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-golangci-lint-${{ steps.golangci-lint-version.outputs.version }}-
-            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-
+          golangci-lint-version: ${{ steps.golangci-lint-version.outputs.version }}
 
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
@@ -80,11 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - id: setup-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - uses: ./.github/actions/setup-go
 
       # declscope has no setup action, so mise installs it, and only it, at
       # the version pinned in mise.toml.
@@ -94,17 +61,6 @@ jobs:
           install_args: github:mpyw/declscope
           cache: false
           github_token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Cache Go modules and build outputs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-
-            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-
 
       # shrink goes first: a declaration it unexports becomes private to its
       # file, and the analyzer then judges that narrower scope.
@@ -121,32 +77,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - id: setup-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Cache Go modules and build outputs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-${{ steps.setup-go.outputs.go-version }}-
-            ${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-go-
+      - uses: ./.github/actions/setup-go
 
       - name: Run tests
-        env:
-          # Use the Go version selected by setup-go, not a toolchain switch.
-          GOTOOLCHAIN: local
         run: go test ./... -covermode=atomic -coverprofile=coverage.out
 
       - name: Run go vet
-        env:
-          GOTOOLCHAIN: local
         run: go vet ./...
 
       - name: Upload coverage report
