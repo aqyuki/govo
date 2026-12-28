@@ -1,46 +1,46 @@
-# Guide for development agents
+# 開発エージェント向けガイド
 
-This guide applies to the entire repository. When changing implementation, configuration, or CI, update the procedures documented here to match the actual setup.
+このガイドはリポジトリ全体に適用する。実装、設定、CI を変更したときは、ここに記載した手順も実際の構成に合わせて更新する。
 
-## Project and structure
+## プロジェクトと構成
 
-govo is a linter that checks direct construction, extraction of internal representations, and operations with untyped constants for Go Value Objects marked with `//govo:protect`. It uses `golang.org/x/tools/go/analysis` and provides a library and a CLI.
+govo は、`//govo:protect` を付けた Go の値オブジェクト（Value Object）について、直接構築、内部表現の取り出し、型なし定数との演算を検査するリンターである。`golang.org/x/tools/go/analysis` を使用し、ライブラリと CLI を提供する。
 
-- `govo.go`: The public `govo.Analyzer` API. Keep analysis logic in internal packages.
-- `cmd/govo/main.go`: Execution through `singlechecker` and application of build tags.
-- `cmd/govo/arg.go`: Defaulting to `./...` when no arguments are provided, validation of package arguments, and identification of the vettool protocol.
-- `cmd/govo/usage.go`: govo's own help, which replaces the analysis driver's. Keep it consistent with the flags accepted in `arg.go` and the CLI section of `README.md`.
-- `internal/analyzer/analyzer.go`: The `Analyzer`, the state of a pass, the `checker` that every check is a method of, selection of analysis targets, and reporting. It is the package's declscope core. Keep `checker` independent of `analysis.Pass`, and change its context by copying it.
-- `internal/analyzer/protect.go`: Collection and lookup of protected types, and cross-package object facts.
-- `internal/analyzer/permission.go`: The set of direct uses (construct, extract, scale, construct from untyped values) that code may make of each protected type.
-- `internal/analyzer/crossing.go`: The crossings of protected type boundaries that a conversion makes, and the report of the first one without permission (`GOV001` or `GOV002`).
-- `internal/analyzer/walk.go`: The AST walk that finds construction, conversions, and operations and hands each to its check.
-- `internal/analyzer/conversion.go`: Lists the crossings of explicit and implicit conversions, including conversions that share storage, in the order they are reported, and checks untyped values converted to a protected type.
-- `internal/analyzer/operation.go`: Checks of operations and comparisons with untyped constants (`GOV003`), including scaling.
-- `internal/analyzer/untyped.go`: Detection of untyped expressions from their syntax.
-- `internal/analyzer/builtin.go`: Recognition of built-in calls.
-- `internal/analyzer/directive.go`: Parsing and validation of `//govo:` directives and the permissions they grant.
-- `internal/analyzer/ignore.go`: `ignore` directives: their targets, suppression, and unused ignores.
-- `internal/analyzer/config.go`: YAML configuration loading and validation.
-- `internal/analyzer/testdata/src/{a,b,c}`: Inputs for `analysistest`. `// want` specifies expected diagnostics and facts. `c` runs with `ignore.missing-reason: error`.
-- `internal/analyzer/{expression,collection,suppression}_test.go`: Property tests, which use `pgregory.net/rapid` to generate code along with the diagnostics it must receive: untyped expressions at each syntactic position and for each way to declare a type, values of array, slice, and map types, and the range of an `ignore` directive. `snippet_test.go` holds the positions and the choices they share, and `harness_test.go` analyzes generated code in memory.
-- `cmd/govo/integration_test.go` and `cmd/govo/testdata/mod`: Integration tests that build the command and run it standalone and through `go vet -vettool` against a separate module. `go test -short` skips them.
-- `docs/spec.md`: The detailed detection specification. Read the relevant sections before changing behavior.
-- `README.md`: User-facing usage and development instructions.
+- `govo.go`: 公開 API の `govo.Analyzer`。解析のロジックは internal パッケージに置く。
+- `cmd/govo/main.go`: `singlechecker` による実行と、ビルドタグの適用。
+- `cmd/govo/arg.go`: パッケージの引数がない場合の `./...` の補完、パッケージ引数の検証、vettool プロトコルの判別。
+- `cmd/govo/usage.go`: 解析ドライバーのヘルプを置き換える govo 自身のヘルプ。`arg.go` が受け付けるフラグ、および `README.md` の「CLI の使い方」と一致させる。
+- `internal/analyzer/analyzer.go`: `Analyzer`、パスの状態（`state`）、すべての検査をメソッドとして持つ `checker`、解析対象の選択、診断の報告。このパッケージの declscope の core である。`checker` は `analysis.Pass` に依存させない。コンテキストを変えるときは、`checker` をコピーし、そのコピーを変更する。
+- `internal/analyzer/protect.go`: 保護対象の型の収集と検索、およびパッケージをまたぐオブジェクト fact。
+- `internal/analyzer/permission.go`: 保護対象の型ごとに、コードに許される直接的な使用（構築、取り出し、スケーリング、型なしの値からの構築）の集合。
+- `internal/analyzer/crossing.go`: 変換が保護対象の型の境界をまたぐ箇所と、そのうち許可のない最初の 1 件の報告（`GOV001` または `GOV002`）。
+- `internal/analyzer/walk.go`: 構築、変換、演算を見つけ、それぞれの検査に渡す AST の走査。
+- `internal/analyzer/conversion.go`: 明示的な変換と暗黙的な変換（記憶領域を共有する変換を含む）が型の境界をまたぐ箇所の、報告する順での列挙と、保護対象の型に変換される型なしの値の検査。
+- `internal/analyzer/operation.go`: 型なし定数との演算と比較（`GOV003`）の検査。スケーリングを含む。
+- `internal/analyzer/untyped.go`: 構文による型なし式の判定。
+- `internal/analyzer/builtin.go`: 組み込み関数の呼び出しの判別。
+- `internal/analyzer/directive.go`: `//govo:` ディレクティブの解析と検証、およびそれらが与える許可。
+- `internal/analyzer/ignore.go`: `ignore` ディレクティブの対象の特定、診断の抑制、および未使用の `ignore` の報告。
+- `internal/analyzer/config.go`: YAML の設定の読み込みと検証。
+- `internal/analyzer/testdata/src/{a,b,c}`: `analysistest` の入力。期待する診断と fact は `// want` で指定する。`c` は `ignore.missing-reason: error` で実行する。
+- `internal/analyzer/{expression,collection,suppression}_test.go`: プロパティテスト。`pgregory.net/rapid` で、コードと、そのコードに対して報告されるべき診断を生成する。順に、各構文位置と型の各宣言方法での型なし式、配列・スライス・マップ型の値、`ignore` ディレクティブの適用範囲を対象とする。構文位置と共通の選択肢は `snippet_test.go` にあり、生成したコードは `harness_test.go` がメモリ上で解析する。
+- `cmd/govo/integration_test.go` と `cmd/govo/testdata/mod`: コマンドをビルドし、別のモジュールに対して単独および `go vet -vettool` 経由で実行する統合テスト。`go test -short` ではスキップする。
+- `docs/spec.md`: 検出の詳細な仕様。動作を変更する前に、関連する節を読む。
+- `README.md`: 利用者向けの使い方と開発手順。
 
-## Tools and setup
+## ツールとセットアップ
 
-- The minimum Go version is `1.27.0`, as specified in `go.mod`. CI checks only Go 1.27; all Go jobs set up Go from `go.mod` with `go-version-file`. The `test` job in `check.yaml` uses `GOTOOLCHAIN=local`. The integration-test module also requires Go 1.27.0. Go is not managed through `mise.toml`.
-- `mise.toml` pins the versions of Node.js, pnpm, golangci-lint, GoReleaser, and declscope (`github:mpyw/declscope`). Run `mise install` as needed. CI does not install tools with mise, except declscope: the `.github/actions/tool-version` composite action reads a tool's version from `mise.toml` with `mise tool --json` and jq, and workflows pass it to the official setup actions (for example, the `lint` jobs pass it to `golangci/golangci-lint-action`, and the `release` job in `release.yaml` passes it to `goreleaser/goreleaser-action`). declscope has no setup action, so the `declscope` job installs only it with `jdx/mise-action` and `install_args`. Change versions only in `mise.toml`.
-- `.agents/skills/` holds the `declscope-adoption` and `declscope-authoring` skills, and `.claude/skills` is a symbolic link to it. They are installed with `mise exec -- declscope skill install`. After updating declscope, run `mise exec -- declscope skill install -f` to update them. Do not edit them by hand.
-- If mise tools are not on PATH, use `mise exec -- <command>`. The presence of configuration does not mean the tools are installed.
-- JavaScript is used for commitlint tooling. When dependencies are needed, use `mise exec -- pnpm install --frozen-lockfile`. Node.js is not required for ordinary Go tests.
-- `.codex/config.toml` configures `gopls mcp`. This requires a separately installed `gopls`, which is not installed through mise.
-- Keep tool versions and dependencies consistent with the existing configuration and lockfiles. Update the corresponding `go.sum` or `pnpm-lock.yaml` only when intentionally updating dependencies.
+- Go の最小バージョンは、`go.mod` で指定した `1.27.0` である。CI では Go 1.27 だけを検査し、すべての Go のジョブは `go.mod` から Go をセットアップする（`go-version-file`）。`check.yaml` の `test` ジョブは `GOTOOLCHAIN=local` を使う。統合テストのモジュールも Go 1.27.0 を必要とする。Go は `mise.toml` で管理しない。
+- `mise.toml` は、Node.js、pnpm、golangci-lint、GoReleaser、declscope（`github:mpyw/declscope`）のバージョンを固定する。必要に応じて `mise install` を実行する。CI では、declscope を除き、mise でツールをインストールしない。複合アクション `.github/actions/tool-version` が `mise tool --json` と jq で `mise.toml` からツールのバージョンを読み取り、ワークフローがそれを公式のアクションに渡す（たとえば、`lint` ジョブは `golangci/golangci-lint-action` に、`release.yaml` の `release` ジョブは `goreleaser/goreleaser-action` に渡す）。declscope にはセットアップ用のアクションがないため、`declscope` ジョブが `jdx/mise-action` の `install_args` で declscope だけをインストールする。バージョンは `mise.toml` でだけ変更する。
+- `.agents/skills/` には `declscope-adoption` と `declscope-authoring` のスキルがあり、`.claude/skills` はそこへのシンボリックリンクである。これらは `mise exec -- declscope skill install` でインストールしたもので、declscope を更新した後は `mise exec -- declscope skill install -f` を実行して更新する。手作業では編集しない。
+- mise のツールが PATH にない場合は、`mise exec -- <command>` を使う。設定にツールの記載があっても、インストール済みとは限らない。
+- JavaScript は commitlint のツールに使う。依存関係が必要な場合は、`mise exec -- pnpm install --frozen-lockfile` を実行する。通常の Go のテストに Node.js は必要ない。
+- `.codex/config.toml` は `gopls mcp` を設定する。別途インストールした `gopls` が必要であり、mise ではインストールされない。
+- ツールのバージョンと依存関係は、既存の設定とロックファイルに合わせる。対応する `go.sum` または `pnpm-lock.yaml` を更新するのは、意図して依存関係を更新する場合だけにする。
 
-## Validation procedures
+## 検証手順
 
-When changing Go code, run the following from the repository root:
+Go のコードを変更したときは、リポジトリのルートで次のコマンドを実行する。
 
 ```sh
 go test ./...
@@ -49,11 +49,11 @@ mise exec -- declscope shrink ./...
 mise exec -- declscope ./...
 ```
 
-Run `declscope shrink` before `declscope`: a declaration it unexports becomes private to its file, and the analyzer then checks that narrower scope.
+`declscope shrink` は `declscope` より先に実行する。`shrink` がエクスポートを外した宣言はそのファイルの中だけで使えるようになり、続くアナライザーがその狭いスコープを検査するためである。
 
-If formatting is needed, run `mise exec -- golangci-lint fmt` and review the diff. `.golangci.yml` adds `modernize` and `wsl_v5` to the standard linters and also checks formatting with gofmt, goimports, gofumpt, and gci. Group imports in this order: standard library, external dependencies, and this module. Because additional gofumpt settings are enabled, do not consider formatting complete after running gofmt alone.
+整形が必要な場合は、`mise exec -- golangci-lint fmt` を実行し、差分を確認する。`.golangci.yml` は、標準のリンターに `modernize` と `wsl_v5` を追加し、gofmt、goimports、gofumpt、gci による整形も検査する。import は、標準ライブラリ、外部の依存関係、このモジュールの順にグループ化する。gofumpt の追加設定を有効にしているため、gofmt だけでは整形は完了しない。
 
-The following commands can be used for focused checks. For final validation of Go changes, run the full test suite.
+対象を絞って確認するときは、次のコマンドを使える。Go の変更の最終検証では、テストをすべて実行する。
 
 ```sh
 go test ./internal/analyzer -run TestAnalyzer
@@ -63,44 +63,45 @@ go test ./cmd/govo -run TestIntegration
 go run ./cmd/govo ./...
 ```
 
-When changing CLI or vettool integration, extend `TestIntegration` and, as needed, build a binary in a temporary directory and also check with `go vet -vettool=/absolute/path/to/govo ./...`. Run local checks with Go 1.27, matching CI; the integration tests inherit `GOTOOLCHAIN` when it is set. When using the same configuration across multiple packages, pass an absolute path to `-config`.
+CLI または vettool との連携を変更したときは、`TestIntegration` を拡張する。必要に応じて一時ディレクトリにバイナリをビルドし、`go vet -vettool=/absolute/path/to/govo ./...` でも確認する。ローカルでの確認には、CI と同じ Go 1.27 を使う。`GOTOOLCHAIN` を設定している場合、統合テストはその値を引き継ぐ。複数のパッケージに同じ設定を使う場合は、`-config` に絶対パスを渡す。
 
-To search for rarer failures, run the property tests with more inputs, as in `go test ./internal/analyzer -run 'TestExpression|TestCollection|TestSuppression' -rapid.checks=5000`. Rapid saves failing inputs in `internal/analyzer/testdata/rapid`, which Git ignores.
+まれにしか起きない失敗を探すときは、`go test ./internal/analyzer -run 'TestExpression|TestCollection|TestSuppression' -rapid.checks=5000` のように、入力の数を増やしてプロパティテストを実行する。rapid は、失敗した入力を `internal/analyzer/testdata/rapid` に保存する。このディレクトリは Git の管理対象外である。
 
-For documentation-only changes, check references, commands, and consistency with configuration. If validation cannot be performed, report the reason and the items that remain unverified.
+ドキュメントだけを変更したときは、参照とコマンドが正しいこと、および設定と整合していることを確認する。検証を実行できない場合は、その理由と未検証の項目を報告する。
 
 ## declscope
 
-declscope treats each file as a namespace. `.declscope.yaml` enables the naming rule with `qualify: ondemand` and `exported: true`, so in a package with more than one namespace, each name carries its file's namespace (for example, `walkCall` in `walk.go` and `checkExplicitConversion` in `conversion.go`). Before adding, naming, or moving a declaration, read `.agents/skills/declscope-authoring/SKILL.md`.
+declscope は、各ファイルを名前空間として扱う。`.declscope.yaml` は、`qualify: ondemand` と `exported: true` で命名ルールを有効にしている。そのため、名前空間が 2 つ以上あるパッケージでは、`walk.go` の `walkCall` や `conversion.go` の `checkExplicitConversion` のように、それぞれの名前にそのファイルの名前空間を含める。宣言の追加、命名、移動の前に、`.agents/skills/declscope-authoring/SKILL.md` を読む。
 
-- Put a declaration in the file whose concern it is. When other files use it on purpose, write `//declscope:shared // <who uses it and why>` on it.
-- `internal/analyzer/analyzer.go` is `//declscope:core`. Its shared declarations each state `//declscope:shared`. Do not add a file-level `//declscope:shared`.
-- Do not export a name, use `//declscope:ignore`, or change `.declscope.yaml` just to make a report go away. Changes to `.declscope.yaml` need the repository owner's approval.
+- 宣言は、その関心事を扱うファイルに置く。他のファイルから意図して使う場合は、その宣言に `//declscope:shared // <使う側とその理由>` を書く。
+- `internal/analyzer/analyzer.go` は `//declscope:core` である。共有する宣言には、それぞれ `//declscope:shared` を明記する。ファイル単位の `//declscope:shared` は追加しない。
+- 報告を消すことだけを目的として、名前をエクスポートしたり、`//declscope:ignore` を使ったり、`.declscope.yaml` を変更したりしない。`.declscope.yaml` の変更には、リポジトリの所有者の承認が必要である。
 
-## Implementation requirements
+## 実装の要件
 
-- Protected types must be defined types with a basic, array, slice, or map underlying type. A type alias does not itself become a new protected type, but operations through aliases of protected types are checked.
-- The trust boundary is the functions marked with `//govo:factory` / `//govo:converter` / `//govo:op` in the file that declares the protected type. A valid `factory T` allows construction of `T` and a valid `converter T` allows extraction from `T`, each only for the named types and only in that direction; a valid `op T` allows both. Function literals share the enclosing declaration's permission. `const` declarations anywhere in the declaration file may construct the protected type without a marker, explicitly or from untyped constants (including operations, comparisons, and scaling), whatever the type of the constant, but may not extract from it; other conversions outside marked functions, including unmarked functions and package-level `var` declarations in that file, are reported. Implicit conversions between a protected array, slice, or map and an unnamed type with the same underlying type count as construction or extraction, like explicit conversions; non-empty composite literals of the protected type count as construction. Element operations on such types are not checked. Conversions that yield a pointer sharing a protected value's storage under another type (between pointer types, or from a slice to an array pointer) require both `factory` and `converter` of each protected type involved, reporting `GOV001` before `GOV002`; conversions through `unsafe.Pointer` are out of scope. Implicit conversions and operations involving untyped constants or other untyped expressions (comparison results and shifts of untyped constants) are checked even in marked functions. go/types records the contextual type of untyped expressions, so decide untypedness from the expression's syntax, not from its recorded type. The one exception in marked functions is `//govo:scalar T` on a valid `factory` or `op` of a numeric `T`: in that function, an untyped constant (not other untyped expressions) that is an operand of `*` / `*=` or the divisor of `/` / `/=` with a `T` operand is a dimensionless scalar and is not reported. Elsewhere such scaling is `GOV003` with a hint to use a `scalar` function.
-- `factory` / `converter` / `op` may be attached to exported or unexported functions and methods in the declaration file. They grant permission for direct conversions and validate the function's shape (`op` must pass both the `factory` and `converter` checks); a type that fails the shape check is dropped from the marker and grants nothing. `scalar` is validated after the markers, so directives of a function may appear in any order.
-- Conversions to the same protected type and to interfaces are allowed. Do not emit both construction and extraction diagnostics for a single conversion; if it violates both rules, prioritize `GOV001`.
-- Diagnostic IDs have a category prefix and are numbered independently per category. Rules for protected types use `GOV`: `GOV001` (construction), `GOV002` (extraction), and `GOV003` (operations or comparisons with untyped constants). Rules for directives use `GOVD`: `GOVD001` (invalid directives), `GOVD002` (unused `ignore`, which cannot itself be suppressed), `GOVD003` (missing `ignore` reasons), and `GOVD004` (redundant markers and `ignore` directives; for `ignore`, it cannot itself be suppressed). Add a new rule as the next number in its category and never reuse a number. An `ignore` never suppresses diagnostics about itself, and one that lists no valid rule ID is reported and otherwise ignored. Treat diagnostic locations and the scope of ignore directives as part of the specification.
-- Preserve the exclusion of generated files (`ast.IsGenerated`), vendored packages (files in `vendor/<import path>`), external modules, and the standard library, as well as fact propagation for all protected types, exported or not, within the same module. Verify these boundaries with Go 1.27's vet module information.
-- Configuration precedence is an explicit `-config`, followed by `.govo.yaml` directly in the current working directory. Do not search parent directories. A missing explicitly specified file is an error. Defaults are `tests: true` and `ignore.missing-reason: off`; `ignore.missing-reason` accepts only `off` or `error`.
-- Zero values, conversions through type parameters, and runtime construction through reflection or similar mechanisms are outside the detection guarantees. If extending the scope, update the specification and tests as well.
+- 保護対象の型は、基底型が基本型、配列、スライス、マップのいずれかである定義型でなければならない。型エイリアス自体は新しい保護対象の型にならないが、保護対象の型のエイリアスを通じた操作は検査する。
+- 信頼境界は、保護対象の型を宣言するファイルの中で `//govo:factory`、`//govo:converter`、`//govo:op` のいずれかを付けた関数である。有効な `factory T` は `T` の構築を、有効な `converter T` は `T` からの取り出しを、それぞれ指定した型とその方向に限って許可する。有効な `op T` は両方を許可する。関数リテラルは、それを囲む宣言の許可を共有する。型の宣言ファイルにある `const` 宣言は、位置を問わず、マーカーなしで保護対象の型を構築できる。定数の型にかかわらず、明示的にも、型なし定数から（演算、比較、スケーリングを含む）も構築できるが、取り出しはできない。それ以外の、マーカー付きの関数の外での変換は、そのファイルにあるマーカーのない関数とパッケージレベルの `var` 宣言も含めて報告する。保護対象の配列・スライス・マップと、同じ基底型を持つ、名前のない型との間の暗黙的な変換は、明示的な変換と同じく構築または取り出しとして扱う。保護対象の型の空でない複合リテラルは、構築として扱う。これらの型の要素に対する操作は検査しない。保護対象の値の記憶領域を別の型として共有するポインターを生成する変換（ポインター型の間の変換と、スライスから配列へのポインターへの変換）には、関係する保護対象の型それぞれの `factory` と `converter` の両方が必要であり、`GOV001` を `GOV002` より優先する。`unsafe.Pointer` を経由する変換は対象外である。型なし定数またはその他の型なし式（比較の結果と、型なし定数のシフト）が関わる暗黙的な変換と演算は、マーカー付きの関数の中でも検査する。go/types は型なし式に文脈から決まる型を記録するため、型なしかどうかは、記録された型ではなく式の構文から判定する。マーカー付きの関数での唯一の例外は、数値型 `T` の有効な `factory` または `op` に付けた `//govo:scalar T` である。その関数の中では、もう一方のオペランドが `T` である `*`、`*=` のオペランドと `/`、`/=` の除数のうち、型なし定数であるもの（その他の型なし式は含まない）を無次元のスカラーとみなし、報告しない。それ以外の場所でのこのようなスケーリングは、`scalar` 関数の使用を促すヒントを付けて `GOV003` とする。
+- `factory`、`converter`、`op` は、型の宣言ファイルにある関数とメソッドに、エクスポートされているかどうかにかかわらず付けられる。直接変換を許可するとともに、関数の形状を検査する（`op` は、`factory` と `converter` の両方の検査を通らなければならない）。形状の検査を通らない型は、マーカーから除外して何も許可しない。`scalar` はマーカーの後に検証するため、関数のディレクティブはどの順序で書いてもよい。
+- 同じ保護対象の型への変換とインターフェースへの変換は許可する。1 つの変換に対して報告する診断は、構築と取り出しのどちらか一方だけにする。両方のルールに違反する場合は、`GOV001` だけを報告する。
+- ルール ID はカテゴリの接頭辞を持ち、番号はカテゴリごとに独立している。保護対象の型のルールには `GOV` を使う。`GOV001` は構築、`GOV002` は取り出し、`GOV003` は型なし定数との演算または比較である。ディレクティブのルールには `GOVD` を使う。`GOVD001` は無効なディレクティブ、`GOVD002` は未使用の `ignore`（この診断は抑制できない）、`GOVD003` は `ignore` の理由の欠落、`GOVD004` は冗長なマーカーと `ignore` ディレクティブ（`ignore` に対するこの診断は抑制できない）である。新しいルールには、そのカテゴリの次の番号を付ける。番号は再利用しない。`ignore` は、自身に関する診断を抑制しない。列挙したルール ID に有効なものが 1 つもない `ignore` は、報告したうえで無視する。診断の位置と `ignore` ディレクティブの適用範囲は、仕様の一部として扱う。
+- 生成ファイル（`ast.IsGenerated`）、ベンダリングされたパッケージ（`vendor/<import path>` にあるファイル）、外部モジュール、標準ライブラリの除外と、同じモジュールの中での、エクスポートされているかどうかを問わないすべての保護対象の型の fact の伝播を維持する。これらの境界は、Go 1.27 の vet のモジュール情報で検証する。
+- 設定は、明示的な `-config`、カレントディレクトリ直下の `.govo.yaml` の順に優先する。親ディレクトリは探索しない。明示的に指定したファイルが存在しない場合は、エラーにする。デフォルトは `tests: true` と `ignore.missing-reason: off` である。`ignore.missing-reason` に指定できるのは、`off` と `error` だけである。
+- ゼロ値、型パラメーターを通じた変換、リフレクションなどの仕組みによる実行時の構築は、検出の保証の対象外である。対象を広げる場合は、仕様とテストも更新する。
 
-## Tests and scope of changes
+## テストと変更の範囲
 
-- For diagnostic fixes, add `analysistest` fixtures and verify both violations and allowed cases. Include relevant cases when changes involve file boundaries, package boundaries, aliases, or suppression.
-- When adding a syntactic position where values are converted, add it to `snippetPositions` in `internal/analyzer/snippet_test.go`. Choose among alternatives with `snippetIndex` or `snippetChoice`, because `rapid.SampledFrom` and `rapid.IntRange` favor the first ones. Do not narrow a generator to make a failure go away.
-- Fixtures contain intentional violations and generated-file headers. Do not fix them as ordinary production code or remove `// want` comments. Verify expectations even when formatting changes comment positions.
-- Extend existing table-driven tests for configuration or CLI behavior. Preserve cleanup in tests that modify `configPath` or the current working directory, and do not casually parallelize tests that handle shared state.
-- When changing user-visible behavior, update `docs/spec.md` and `README.md` as needed. Do not change unrelated code or the user's working changes.
+- 診断を修正するときは、`analysistest` のフィクスチャを追加し、違反する例と許可する例の両方を検証する。変更がファイルの境界、パッケージの境界、エイリアス、抑制に関わる場合は、それに対応する例を含める。
+- 値が変換される構文位置を追加するときは、`internal/analyzer/snippet_test.go` の `snippetPositions` に追加する。`rapid.SampledFrom` と `rapid.IntRange` は先頭の候補を優先するため、候補の選択には `snippetIndex` または `snippetChoice` を使う。失敗をなくすために、生成する範囲を狭めてはならない。
+- フィクスチャには、意図的な違反と、生成ファイルであることを示すヘッダーが含まれる。通常のプロダクションコードとして修正したり、`// want` コメントを削除したりしない。整形によってコメントの位置が変わった場合も、期待値を検証する。
+- 設定または CLI の動作については、既存のテーブル駆動テストを拡張する。`configPath` またはカレントディレクトリを変更するテストの後始末を維持し、共有状態を扱うテストを安易に並列化しない。
+- 利用者に見える動作を変更したときは、必要に応じて `docs/spec.md` と `README.md` を更新する。無関係なコードと、ユーザーの作業中の変更には手を加えない。
 
-## CI, commits, and releases
+## CI、コミット、リリース
 
-- `.github/workflows/check.yaml` runs on pull requests and pushes to `main`. The `gomod` job checks `go mod tidy -diff`; after it passes, the `lint` job runs golangci-lint (including formatting checks), the `declscope` job runs `declscope shrink ./...` and then `declscope ./...`, and the `test` job runs the full test suite (including the integration tests) and `go vet ./...` with Go 1.27 only, uploading coverage from that run. All Go jobs use the version specified in `go.mod`. The `coverage` job then reports coverage and test execution time with octocov (configured in `.octocov.yml`, which times steps named `Run tests`). Run `go mod tidy` when changing imports or dependencies.
-- Follow Conventional Commits for PR titles and commit subjects (for example, `fix(analyzer): handle protected aliases`). `.github/workflows/pr-title.yaml` checks PR titles with commitlint when a pull request is opened or edited. `commitlint.config.js` uses `@commitlint/config-conventional`, and you can check a subject locally with `printf '%s\n' 'fix(analyzer): handle protected aliases' | mise exec -- pnpm exec commitlint`.
-- Pin every third-party action to a full commit SHA with a `# vX.Y.Z` comment; Renovate keeps the pins updated.
-- Caches use `actions/cache` only. Disable built-in caches in setup actions (for example, `cache: false` for `actions/setup-go` and `skip-cache: true` for `golangci/golangci-lint-action`) and cache Go modules, build outputs, and tool caches with `actions/cache` in each job. `.github/workflows/cleanup-cache.yaml` deletes a pull request's caches (`refs/pull/<number>/merge`) when it is merged or closed; it uses `pull_request_target` so fork pull requests are covered, so never check out or run pull request code in it.
-- Distribution configuration is in `.goreleaser.yaml`. GoReleaser v2 builds for macOS/Linux on amd64 and arm64, and Windows on amd64. `check.yaml` does not run GoReleaser, so when changing distribution configuration, validate with `mise exec -- goreleaser check` and `mise exec -- goreleaser release --snapshot --clean`. Output goes to `dist/`.
-- Official releases use manual execution of `.github/workflows/release.yaml` from the default branch with a `tag` input in the stable `vMAJOR.MINOR.PATCH` form. The `validate` job checks the branch, tag format, and that the tag does not already exist; then `test` (tidy check, `go test`, `go vet`) and `lint` run in order. Finally the `release` job tags the tested commit, pushes the tag, and runs `goreleaser release --clean`, which builds the artifacts and creates the GitHub Release with GoReleaser's generated release notes. Only the `release` job has `contents: write`. Create tags, push, and publish only when release work has been requested.
+- `.github/workflows/check.yaml` は、プルリクエストと `main` への push で実行される。`gomod` ジョブが `go mod tidy -diff` を検査し、成功すると次のジョブが実行される。`lint` ジョブは golangci-lint（整形の検査を含む）を、`declscope` ジョブは `declscope shrink ./...`、`declscope ./...` の順に、`test` ジョブは Go 1.27 だけですべてのテスト（統合テストを含む）と `go vet ./...` を実行し、そのテストのカバレッジをアップロードする。続いて `coverage` ジョブが、octocov でカバレッジとテストの実行時間を報告する。octocov は `.octocov.yml` で設定し、`Run tests` という名前のステップの時間を計測する。import または依存関係を変更したときは、`go mod tidy` を実行する。
+- PR のタイトルとコミットの件名は、Conventional Commits に従う（例: `fix(analyzer): 保護対象の型のエイリアスを検査する`）。`.github/workflows/pr-title.yaml` は、プルリクエストのオープン時と編集時に、commitlint で PR のタイトルを検査する。`commitlint.config.js` は `@commitlint/config-conventional` を使う。件名は、`printf '%s\n' 'fix(analyzer): 保護対象の型のエイリアスを検査する' | mise exec -- pnpm exec commitlint` でローカルでも検査できる。
+- サードパーティのアクションはすべて、`# vX.Y.Z` のコメントを付けて完全なコミット SHA に固定する。固定した SHA は Renovate が更新する。
+- キャッシュには `actions/cache` だけを使う。セットアップ用のアクションに組み込まれたキャッシュは無効にし（たとえば、`actions/setup-go` では `cache: false`、`golangci/golangci-lint-action` では `skip-cache: true`）、Go のモジュール、ビルド出力、ツールのキャッシュは、ジョブごとに `actions/cache` で保存する。
+- `.github/workflows/cleanup-cache.yaml` は、プルリクエストがマージまたはクローズされたときに、そのキャッシュ（`refs/pull/<number>/merge`）を削除する。フォークからのプルリクエストも対象になるように `pull_request_target` を使う。そのため、このワークフローでは、プルリクエストのコードをチェックアウトしたり実行したりしてはならない。
+- 配布の設定は `.goreleaser.yaml` にある。GoReleaser v2 が、macOS と Linux の amd64 と arm64、および Windows の amd64 向けにビルドする。`check.yaml` は GoReleaser を実行しないため、配布の設定を変更したときは、`mise exec -- goreleaser check` と `mise exec -- goreleaser release --snapshot --clean` で検証する。出力先は `dist/` である。
+- 正式なリリースは、デフォルトブランチから `.github/workflows/release.yaml` を手動で実行して行う。入力の `tag` には、安定版の `vMAJOR.MINOR.PATCH` 形式を指定する。`validate` ジョブが、ブランチ、タグの形式、タグが存在しないことを検査し、続いて `test`（tidy の検査、`go test`、`go vet`）と `lint` を順に実行する。最後に `release` ジョブが、テスト済みのコミットにタグを付け、そのタグを push し、`goreleaser release --clean` を実行する。これにより成果物がビルドされ、GoReleaser が生成したリリースノートとともに GitHub Release が作成される。`contents: write` を持つのは `release` ジョブだけである。タグの作成、push、公開は、リリース作業を依頼された場合にだけ行う。

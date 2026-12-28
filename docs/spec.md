@@ -1,8 +1,8 @@
-# govo Detection Specification
+# govo 検出仕様
 
-## Purpose
+## 目的
 
-`govo` is a linter for Go value objects. It detects direct construction and direct extraction of the underlying representation outside the functions marked as the type's factories, converters, and operations. It also detects implicit construction from untyped constants, even in the marked functions. The marked functions, which are declared in the same file as the type, are trusted as the boundary for implementing domain rules: a `factory` may construct the type, a `converter` may extract its underlying representation, and an `op` may do both to derive a value of the type from another. `const` declarations in the type declaration file may construct the type explicitly or implicitly.
+`govo` は、Go の値オブジェクト（Value Object）のためのリンターである。型の `factory`、`converter`、`op` としてマーカーを付けた関数の外で行われる、直接構築と内部表現の直接取り出しを検出する。型なし定数からの暗黙的な構築は、マーカー付きの関数の中でも検出する。マーカー付きの関数は、型と同じファイルで宣言され、ドメインルールを実装する境界として信頼される。`factory` は型を構築でき、`converter` は型の内部表現を取り出せる。`op` は、その型の値から同じ型の別の値を導くために、その両方を行える。型の宣言ファイルにある `const` 宣言は、型を明示的にも暗黙的にも構築できる。
 
 ```go
 //govo:protect
@@ -23,35 +23,35 @@ func (c Code) String() string {
 }
 ```
 
-Code outside the marked functions, including other functions in the type declaration file, should use an API such as `NewCode` or `Code.String` to construct a `Code` or extract its underlying representation. `govo` does not prove that the validation logic in the marked functions is correct.
+マーカー付きの関数の外のコードは、型の宣言ファイルにある他の関数も含めて、`Code` の構築や内部表現の取り出しに `NewCode` や `Code.String` のような API を使うべきである。`govo` は、マーカー付きの関数の検証ロジックが正しいことは証明しない。
 
-## Eligible types
+## 保護できる型
 
-A **defined type** is eligible for protection if its underlying type is a Go basic type (boolean, numeric, or string), an array, a slice, or a map. It remains eligible when the right-hand side of its declaration names another defined type, provided its underlying type is one of these. Thus, `type Codes []Code`, `type Set map[string]bool`, and the array-based `type UserID uuid.UUID` can be protected. A type alias is not treated as a new protected type; operations through an alias of a protected type are detected as operations on the original protected type.
+**定義型**は、基底型が Go の基本型（真偽値、数値、文字列）、配列、スライス、マップのいずれかであれば保護できる。宣言の右辺が別の定義型を指す場合も、基底型がこれらのいずれかであれば保護できる。したがって、`type Codes []Code`、`type Set map[string]bool`、および配列に基づく `type UserID uuid.UUID` は保護できる。型エイリアスは、新しい保護対象の型としては扱わない。保護対象の型のエイリアスを通じた操作は、元の保護対象の型に対する操作として検出する。
 
-A generic type is eligible on the same terms, as in `type List[T any] []T` or `type ID[E any] string`, where the type parameter of `ID` only distinguishes IDs of different entities. Every instance of a protected generic type, such as `List[int]` or `List[T]` inside a generic function, is protected as that type, and a marker that names the generic type covers all its instances. Distinct instances are nevertheless distinct types: a conversion between them, as in `ID[User](orderID)`, crosses the type boundary like a conversion between two protected types and needs a `factory` or `op` and a `converter` or `op` of the type. Diagnostics name the instance involved, as in `List[int]` or `ID[User]`.
+ジェネリック型も、`type List[T any] []T` や `type ID[E any] string` のように、同じ条件で保護できる。この `ID` の型パラメーターは、異なるエンティティの ID を区別するためだけのものである。保護対象のジェネリック型のインスタンスは、`List[int]` やジェネリック関数の中の `List[T]` のように、すべてその型として保護する。ジェネリック型を指定したマーカーは、そのすべてのインスタンスを対象とする。それでも、異なるインスタンスは異なる型である。`ID[User](orderID)` のようなインスタンス間の変換は、保護対象の型どうしの変換と同じく型の境界をまたぐため、その型の `factory` または `op` と、その型の `converter` または `op` の両方が必要になる。診断では、`List[int]` や `ID[User]` のように、関係するインスタンスの名前を示す。
 
-Types with struct, interface, channel, function, or pointer underlying types are deliberately excluded, and marking one with `//govo:protect` is reported as `GOVD001`. Protecting those types is distinct from applying the rules to **protected types that appear within them or in operations involving them**. For example, the normal `Code` rules apply when assigning a `Code` to a struct field, sending one on a `chan Code`, or converting a value obtained by dereferencing a `*Code`. Even if `Codes` itself is not protected, an operation that makes an element of `Codes{"ABC"}` a `Code` is detected.
+基底型が構造体、インターフェース、チャネル、関数、ポインターである型は意図的に対象外としており、これらの型に `//govo:protect` を付けると `GOVD001` として報告する。これらの型を保護することと、**これらの型の中や、これらの型が関わる操作に現れる保護対象の型**にルールを適用することは別である。たとえば、`Code` を構造体のフィールドに代入する場合、`chan Code` に送信する場合、`*Code` の間接参照で得た値を変換する場合は、通常の `Code` のルールを適用する。`Codes` 自体が保護されていなくても、`Codes{"ABC"}` の要素を `Code` にする操作は検出する。
 
-## Trusted boundary
+## 信頼境界
 
-The declaration of a protected type and its domain rules belong in one Go file, and the functions in that file marked with `//govo:factory`, `//govo:converter`, and `//govo:op` form the trusted boundary. A function marked as a `factory` of a type permits **explicit conversions to the protected type**, and a function marked as a `converter` of a type permits **explicit conversions from the protected type to another concrete type**. Each of these markers grants only its own direction for only the types it names. A function marked as an `op` of a type is an operation inside the boundary that derives a value of the type from another, such as `func (c Code) Upper() Code`, and permits both directions for the types it names, like a `factory` and a `converter` together. A conversion between two protected types, as in `Domain(email)`, needs a `factory` or `op` of the destination and a `converter` or `op` of the source. Throughout this specification, whatever a `factory` or a `converter` of a type is permitted to do, an `op` of that type is permitted as well. Direct conversions are reported everywhere else, including unmarked functions and package-level variable declarations in the type declaration file and files in the same package. Function literals inside a marked function share its permission. A conversion such as `Code(code)` from the same protected type does not cross the type boundary and is permitted anywhere.
+保護対象の型の宣言とそのドメインルールは、1 つの Go ファイルにまとめる。そのファイルの中で `//govo:factory`、`//govo:converter`、`//govo:op` のいずれかを付けた関数が、信頼境界を構成する。ある型の `factory` としてマーカーを付けた関数では、**その保護対象の型への明示的な変換**を許可する。ある型の `converter` としてマーカーを付けた関数では、**その保護対象の型から別の具象型への明示的な変換**を許可する。これらのマーカーが許可するのは、指定した型についての、それぞれの方向だけである。ある型の `op` としてマーカーを付けた関数は、`func (c Code) Upper() Code` のように、その型の値から同じ型の別の値を導く、境界の内側の操作である。`factory` と `converter` を合わせたものと同じく、指定した型について両方向を許可する。`Domain(email)` のような保護対象の型どうしの変換には、変換先の型の `factory` または `op` と、変換元の型の `converter` または `op` の両方が必要になる。この仕様書全体を通じて、ある型の `factory` または `converter` に許可されることは、その型の `op` にも許可される。それ以外の場所での直接変換は、すべて報告する。型の宣言ファイルにあるマーカーのない関数とパッケージレベルの変数宣言、および同じパッケージの他のファイルも含む。マーカー付きの関数の中にある関数リテラルは、その関数と許可を共有する。同じ保護対象の型からの `Code(code)` のような変換は、型の境界をまたがないため、どこでも許可する。
 
-Prohibited extraction means explicitly converting a protected type to another concrete type, as in `string(code)`, `[]byte(code)`, or `RawCode(code)`. Passing a protected value to an interface it implements is not treated as extracting its underlying representation; both explicit and implicit conversions to interfaces are permitted. This includes `var x any = code` and `any(code)`, as well as `var s fmt.Stringer = code` and `fmt.Stringer(code)`. Calling a public method through an interface is also permitted.
+禁止する取り出しとは、`string(code)`、`[]byte(code)`、`RawCode(code)` のように、保護対象の型を別の具象型へ明示的に変換することである。保護対象の値を、その型が実装するインターフェースに渡すことは、内部表現の取り出しとはみなさない。インターフェースへの変換は、明示的な変換も暗黙的な変換も許可する。`var x any = code` と `any(code)` のほか、`var s fmt.Stringer = code` と `fmt.Stringer(code)` も含む。インターフェースを通じて公開メソッドを呼び出すことも許可する。
 
-A conversion that yields a pointer to the storage of its operand under another type also crosses the type boundary. Go permits it between pointer types whose base types have identical underlying types, as in `(*string)(&code)` or `(*Code)(&s)`, and from a slice to a pointer to an array with the same element type, as in `(*ID)(raw)` or `(*[16]byte)(ids)` for a protected slice type. Because reads and writes through the resulting pointer both construct and extract the protected value, such a conversion is permitted only in a function marked as both a `factory` and a `converter`, or as an `op`, of every protected type whose storage it shares, whether as the base type before or after the conversion. Missing `factory` permission is reported as `GOV001` and otherwise missing `converter` permission as `GOV002`. A conversion to a pointer to the same type, including through an alias, and conversions whose types involve no protected type are permitted. A conversion to a non-pointer array, as in `ID(raw)`, copies the elements and follows the ordinary rules for construction.
+オペランドの記憶領域を別の型として指すポインターを生成する変換も、型の境界をまたぐ。Go では、`(*string)(&code)` や `(*Code)(&s)` のように、参照先の型の基底型が同一であるポインター型の間でこの変換ができる。また、`(*ID)(raw)` や、保護対象のスライス型に対する `(*[16]byte)(ids)` のように、スライスから、要素の型が同じ配列へのポインターにも変換できる。変換後のポインターを通じた読み書きは、保護対象の値の構築と取り出しの両方にあたる。そのため、この変換は、記憶領域を共有するすべての保護対象の型について、`factory` と `converter` の両方、または `op` としてマーカーを付けた関数の中でだけ許可する。保護対象の型が変換前と変換後のどちらの参照先の型であるかは問わない。`factory` の許可がない場合は `GOV001` として報告し、`factory` の許可があって `converter` の許可がない場合は `GOV002` として報告する。同じ型へのポインターへの変換（エイリアスを経由する場合も含む）と、保護対象の型が関わらない変換は許可する。`ID(raw)` のような、ポインターではない配列への変換は要素をコピーし、構築に関する通常のルールに従う。
 
-A `const` declaration in the type declaration file may construct the protected type explicitly or implicitly, whatever the type of the declared constant, and needs no marker. This includes specifications that inherit their type or expression from a preceding specification, such as `const (A Number = iota; B; C)` for a numeric protected type, explicit conversions such as `const Support = Code("support")` and `const n = len(Code("abc"))`, operations, comparisons, and scaling with untyped constants such as `const Next = First + 1`, `const isAdmin = Admin == "admin"`, and `const Double = Base * 2`, and declarations inside a function. Developers are responsible for the validity of constant values as part of the domain rules in that file. Extraction is not permitted, so `const raw = string(Support)` is reported. In other files, declarations of constants of the protected type and all these forms of construction are reported. Other package-level declarations, such as `var Default = Code("x")`, are not inside a marked function, so their conversions are reported.
+型の宣言ファイルにある `const` 宣言は、宣言する定数の型にかかわらず、保護対象の型を明示的にも暗黙的にも構築でき、マーカーは必要ない。これには、数値の保護対象の型に対する `const (A Number = iota; B; C)` のように、先行する定数から型や式を引き継ぐ定数も含まれる。`const Support = Code("support")` や `const n = len(Code("abc"))` のような明示的な変換、`const Next = First + 1`、`const isAdmin = Admin == "admin"`、`const Double = Base * 2` のような、型なし定数を使う演算・比較・スケーリング、および関数の中での宣言も含まれる。定数の値の妥当性については、そのファイルにあるドメインルールの一部として、開発者が責任を負う。取り出しは許可しないため、`const raw = string(Support)` は報告する。他のファイルでは、保護対象の型の定数の宣言と、これらのすべての形の構築を報告する。`var Default = Code("x")` のような、その他のパッケージレベルの宣言は、マーカー付きの関数の中にないため、その変換を報告する。
 
-Apart from these exceptions and scaling in a `scalar` function, described below, implicit conversion of an untyped constant or other untyped expression to a protected type and operations or comparisons between such an expression and a protected type are reported even in the marked functions. For example, `var c Code = "ABC"`, `code == "ABC"`, and `return x == y` in a function returning a protected boolean type are reported. By contrast, `Code("INVALID")` is permitted in a `factory` of `Code`. Developers are responsible for the correctness of code within the marked functions.
+これらの例外と、後述する `scalar` 関数でのスケーリングを除き、型なし定数やその他の型なし式から保護対象の型への暗黙的な変換と、そのような式と保護対象の型との演算や比較は、マーカー付きの関数の中でも報告する。たとえば、`var c Code = "ABC"`、`code == "ABC"`、および保護対象の真偽値型を返す関数での `return x == y` は報告する。一方、`Code` の `factory` の中では `Code("INVALID")` を許可する。マーカー付きの関数の中のコードの正しさについては、開発者が責任を負う。
 
-`factory`, `converter`, and `op` all grant permission for direct conversions and validate the shape of the marked function. A marker alone does not guarantee correct validation or encapsulation.
+`factory`、`converter`、`op` はいずれも、直接変換の許可を与えるとともに、マーカーを付けた関数の形状を検査する。マーカーだけでは、検証やカプセル化の正しさは保証されない。
 
-These markers are optional, but without a `factory` or `op` a protected type can be constructed directly only in `const` declarations in its declaration file, and without a `converter` or `op` its underlying representation cannot be extracted directly anywhere. Markers may be attached to exported or unexported functions and methods in the same file as the protected type's declaration, so internal helpers such as `mustCode` can also be marked.
+これらのマーカーは任意である。ただし、`factory` も `op` もない場合、保護対象の型を直接構築できるのは、型の宣言ファイルにある `const` 宣言の中だけになる。`converter` も `op` もない場合、内部表現はどこでも直接取り出せない。マーカーは、保護対象の型の宣言と同じファイルにある関数とメソッドに、エクスポートされているかどうかにかかわらず付けられる。そのため、`mustCode` のような内部のヘルパーにも付けられる。
 
-### Scaling by untyped constants
+### 型なし定数によるスケーリング
 
-In `amount * 3` or `amount / 2`, where `amount` has a protected numeric type `Amount`, Go gives the untyped constant the type `Amount`, but the constant is meant as a dimensionless scalar, not as an amount. Converting it explicitly, as in `amount * Amount(3)`, would state that an amount is multiplied by an amount. The `//govo:scalar` directive therefore permits untyped constants as scalars of the protected numeric types it names, only in the function it is attached to. Scaling yields a new value of the type, so the function must also be a `factory` or `op` of each named type.
+`amount` が保護対象の数値型 `Amount` の値である場合、`amount * 3` や `amount / 2` では、Go は型なし定数に `Amount` 型を与える。しかし、この定数が意味するのは金額ではなく、無次元のスカラーである。`amount * Amount(3)` のように明示的に変換すると、金額に金額を掛けるという意味になる。そこで `//govo:scalar` ディレクティブは、指定した保護対象の数値型のスカラーとして型なし定数を使うことを、このディレクティブを付けた関数の中でだけ許可する。スケーリングはその型の新しい値を生成するため、関数は、指定した各型の `factory` または `op` を兼ねていなければならない。
 
 ```go
 //govo:op
@@ -63,76 +63,76 @@ func (a Amount) Half() Amount { return a / 2 }
 func AmountFromYen(yen uint) Amount { return Amount(yen) * 100 }
 ```
 
-An untyped constant is a scalar when it is the multiplier in `*` or `*=`, on either side, or the divisor in `/` or `/=`. Other untyped constants still denote values of the type and are reported as usual, including the addend in `+`, the operand of a comparison, the divisor in `%`, the dividend in `100 / amount`, and the implicit `1` of `amount++`. Only untyped constants are scalars: an untyped non-constant expression such as `1 << u` is reported, and a non-constant scalar needs an explicit conversion, as in `amount * Amount(n)`, which the type system requires. Outside a `scalar` function and `const` declarations in the type declaration file, scaling by an untyped constant is reported as `GOV003`.
+型なし定数がスカラーになるのは、`*` または `*=` の乗数である場合（左右どちらの側でもよい）と、`/` または `/=` の除数である場合である。それ以外の型なし定数は引き続きその型の値を表し、通常どおり報告する。`+` の加数、比較のオペランド、`%` の除数、`100 / amount` の被除数、`amount++` の暗黙の `1` も含む。スカラーになるのは型なし定数だけである。`1 << u` のような、定数ではない型なし式は報告する。定数ではないスカラーには、`amount * Amount(n)` のように、型システムが要求する明示的な変換が必要になる。`scalar` 関数の中と、型の宣言ファイルにある `const` 宣言の中を除き、型なし定数によるスケーリングは `GOV003` として報告する。
 
-### Array, slice, and map types
+### 配列・スライス・マップ型
 
-For a protected type with an array, slice, or map underlying type, Go also permits construction and extraction without a conversion, because a value of an unnamed type such as `[]Code` is assignable to a defined type with the same underlying type and vice versa. With `type Codes []Code` protected, `var c Codes = raw`, `takeCodes(raw)`, and `return raw` in a function returning `Codes` (where `raw` is `[]Code`) are implicit construction, and `var raw []Code = codes`, `takeRaw(codes)`, and `[][]Code{codes}` are implicit extraction. They are reported like the corresponding explicit conversions, as `GOV001` and `GOV002`, and are permitted only in a `factory` or `converter` of the type, respectively. Multi-valued expressions are checked value by value, as in `raw, err = parseCodes()` or `takeBoth(rawPair())`, including comma-ok expressions such as `raw, ok = byName[key]`. A comparison between a protected array and an unnamed array, as in `id == raw`, converts the unnamed operand to the protected type and is reported as `GOV001`.
+基底型が配列、スライス、マップである保護対象の型については、Go では変換を書かなくても構築と取り出しができる。`[]Code` のような名前のない型の値は、同じ基底型を持つ定義型に代入でき、その逆もできるからである。`type Codes []Code` が保護対象で、`raw` が `[]Code` の場合、`var c Codes = raw`、`takeCodes(raw)`、および `Codes` を返す関数での `return raw` は暗黙的な構築であり、`var raw []Code = codes`、`takeRaw(codes)`、`[][]Code{codes}` は暗黙的な取り出しである。これらは、対応する明示的な変換と同じく、それぞれ `GOV001` と `GOV002` として報告し、それぞれその型の `factory` と `converter` の中でだけ許可する。複数の値を返す式は、`raw, err = parseCodes()` や `takeBoth(rawPair())` のように、値ごとに検査する。`raw, ok = byName[key]` のような comma-ok 形式の式も含む。`id == raw` のような、保護対象の配列と名前のない型の配列との比較は、名前のない型のオペランドを保護対象の型に変換するため、`GOV001` として報告する。
 
-A non-empty composite literal of the protected type, such as `Codes{code}`, `ID{1, 2}`, or `Set{"a": true}`, is direct construction and is reported as `GOV001` outside a `factory` of the type. This includes literals whose type is elided, as in `[]ID{{1}}`, which are located at their opening brace. An empty literal such as `Codes{}` or `Set{}` holds no elements and is permitted in any file, like `make(Codes, 0)`, `nil`, and the zero value.
+`Codes{code}`、`ID{1, 2}`、`Set{"a": true}` のような、保護対象の型の空でない複合リテラルは直接構築であり、その型の `factory` の外では `GOV001` として報告する。`[]ID{{1}}` のように型を省略したリテラルも含み、その場合の診断の位置は、そのリテラル自身の開き波括弧になる。`Codes{}` や `Set{}` のような空のリテラルは要素を持たないため、`make(Codes, 0)`、`nil`、ゼロ値と同じく、どのファイルでも許可する。
 
-Operations on the elements of a protected value are outside the rules, consistent with basic types, for which indexing, slicing, and `len` of a protected string and operations between protected values are not detected. Indexing and assigning to elements, `range`, slicing (`codes[1:]` and `id[:]`), and the built-in functions `len`, `cap`, `append`, `copy`, `delete`, and `clear` are therefore not reported. Arguments that only supply elements to copy, namely the arguments of `copy` and the argument spread by `append(s, x...)`, are permitted even when their type matches the parameter only through the shared underlying type, as in `append(raw, codes...)` and `copy(raw, codes)`. Other arguments of built-in functions are converted as a whole and follow the usual rules, so `append(lists, codes)` with `lists` of type `[][]Code` is implicit extraction (`GOV002`), like `[][]Code{codes}`, and `delete(ids, raw)` with `ids` of type `map[ID]int` is implicit construction (`GOV001`). The usual rules still apply when the element or key type is itself protected, as in `codes[0] = "X"` or `append(codes, "X")` for a protected `Code`. When elements must not be read or modified outside the type declaration file, wrap the collection in a struct with unexported fields.
+保護対象の値の要素に対する操作は、ルールの対象外である。これは基本型の扱いと一貫している。基本型でも、保護対象の文字列に対するインデックスアクセス、スライス式、`len` と、保護対象の値どうしの演算は検出しない。したがって、要素へのインデックスアクセスと代入、`range`、スライス式（`codes[1:]` や `id[:]`）、および組み込み関数 `len`、`cap`、`append`、`copy`、`delete`、`clear` は報告しない。コピーする要素を渡すだけの引数、つまり `copy` の引数と `append(s, x...)` で展開される引数は、`append(raw, codes...)` や `copy(raw, codes)` のように、仮引数の型とは基底型だけが一致する場合でも許可する。組み込み関数のその他の引数は、全体として変換され、通常のルールに従う。そのため、`lists` の型が `[][]Code` の場合の `append(lists, codes)` は、`[][]Code{codes}` と同じく暗黙的な取り出し（`GOV002`）であり、`ids` の型が `map[ID]int` の場合の `delete(ids, raw)` は暗黙的な構築（`GOV001`）である。`Code` が保護対象の場合の `codes[0] = "X"` や `append(codes, "X")` のように、要素やキーの型自体が保護対象の場合は、通常のルールを引き続き適用する。型の宣言ファイルの外で要素の読み取りや変更を禁止する必要がある場合は、エクスポートされていないフィールドを持つ構造体でコレクションを包む。
 
-## Detected operations
+## 検出する操作
 
-With `Code` as the protected type, the following table gives representative examples. In the initial version, `GOV001` covers ordinary uses in which an untyped constant is treated as a protected type, regardless of syntax. Operations and comparisons are classified under `GOV003`, without an additional `GOV001` at the same location. Zero values, operations through type parameters, and construction in `const` declarations in the type declaration file are exceptions to every row of the table.
+`Code` を保護対象の型とした場合の代表的な例を、次の表に示す。現在のバージョンでは、`GOV001` は、型なし定数が保護対象の型として扱われる通常の使用を、構文にかかわらず対象とする。演算と比較は `GOV003` に分類し、同じ位置に `GOV001` を重ねて報告することはない。ゼロ値、型パラメーターを通じた操作、および型の宣言ファイルにある `const` 宣言での構築は、表のすべての行の例外である。
 
-| Category | Examples | Condition |
+| 分類 | 例 | 条件 |
 | --- | --- | --- |
-| Explicit construction | `Code(s)`, `Code("ABC")` | Report outside a `factory` of the type; conversions from the same type are permitted |
-| Explicit extraction | `string(code)`, `[]byte(code)`, `RawCode(code)` | Report outside a `converter` of the type when converting to another concrete type; conversions to the same type or an interface are permitted |
-| Pointer conversions sharing storage | `(*string)(&code)`, `(*Code)(&s)`, `(*ID)(raw)` (where `ID` is a protected array type) | Report outside a function marked as both a `factory` and a `converter`, or as an `op`, of each protected type involved; `GOV001` takes priority over `GOV002` |
-| Composite construction and extraction | `Codes{code}`, `var c Codes = raw`, `var raw []Code = codes` (where `Codes` is a protected `[]Code`) | Report outside a `factory` or `converter` of the type as `GOV001` or `GOV002`; empty literals are permitted |
-| Typed constant declaration | `const CodeABC Code = "ABC"`, specifications that inherit a type or expression | Report outside the type declaration file |
-| Implicit construction | `var c Code = "ABC"`, `UseCode("ABC")`, `return "ABC"` | Report in any file |
-| Composite literals and similar uses | `[]Code{"ABC"}`, `map[Code]int{"ABC": 1}`, `S{Code: "ABC"}` | Report when an untyped constant is used as a `Code` |
-| Other value transfers | `append(codes, "ABC")`, `ch <- "ABC"`, `m["ABC"]`, `*p = "ABC"` (where `p` is `*Code`) | Report when an untyped constant is used as a `Code` |
-| Comparisons and operations | `code == "ABC"`, `code + "X"`, `code += "X"`, `switch code { case "ABC": }` | Report when an untyped constant is treated as the protected type |
-| Scaling | `n * 3`, `3 * n`, `n / 2`, `n *= 3`, `n /= 2` (where `n` is a protected numeric type) | Report outside a `scalar` function of the type |
-| Increment and decrement | `n++`, `n--` (where `n` is a protected numeric type) | Report in any file, because they add or subtract the untyped constant `1` |
+| 明示的な構築 | `Code(s)`、`Code("ABC")` | その型の `factory` の外で報告する。同じ型からの変換は許可する |
+| 明示的な取り出し | `string(code)`、`[]byte(code)`、`RawCode(code)` | その型の `converter` の外で、別の具象型に変換する場合に報告する。同じ型またはインターフェースへの変換は許可する |
+| 記憶領域を共有するポインター変換 | `(*string)(&code)`、`(*Code)(&s)`、`(*ID)(raw)`（`ID` は保護対象の配列型） | 関係するすべての保護対象の型の `factory` と `converter` の両方、または `op` としてマーカーを付けた関数の外で報告する。`GOV001` を `GOV002` より優先する |
+| 複合型の構築と取り出し | `Codes{code}`、`var c Codes = raw`、`var raw []Code = codes`（`Codes` は保護対象の `[]Code`） | 構築はその型の `factory` の外で `GOV001`、取り出しはその型の `converter` の外で `GOV002` として報告する。空のリテラルは許可する |
+| 型付き定数の宣言 | `const CodeABC Code = "ABC"`、型または式を引き継ぐ定数 | 型の宣言ファイルの外で報告する |
+| 暗黙的な構築 | `var c Code = "ABC"`、`UseCode("ABC")`、`return "ABC"` | どのファイルでも報告する |
+| 複合リテラルなどでの使用 | `[]Code{"ABC"}`、`map[Code]int{"ABC": 1}`、`S{Code: "ABC"}` | 型なし定数が `Code` として使われる場合に報告する |
+| その他の値の受け渡し | `append(codes, "ABC")`、`ch <- "ABC"`、`m["ABC"]`、`*p = "ABC"`（`p` は `*Code`） | 型なし定数が `Code` として使われる場合に報告する |
+| 比較と演算 | `code == "ABC"`、`code + "X"`、`code += "X"`、`switch code { case "ABC": }` | 型なし定数が保護対象の型として扱われる場合に報告する |
+| スケーリング | `n * 3`、`3 * n`、`n / 2`、`n *= 3`、`n /= 2`（`n` は保護対象の数値型） | その型の `scalar` 関数の外で報告する |
+| インクリメントとデクリメント | `n++`、`n--`（`n` は保護対象の数値型） | 型なし定数 `1` を加算または減算するため、どのファイルでも報告する |
 
-A named untyped constant such as `const raw = "ABC"` is also covered when assigned or passed to a protected type, including one declared in another package and referenced as `pkg.Raw`. A call of the built-in `min`, `max`, `real`, `imag`, or `complex` whose arguments are all untyped constants is itself an untyped constant and is covered in the same way, as in `var n Number = min(1, 2)`. Other constant expressions with typed results, such as `len("ABC")`, are not untyped constants. A typed constant declaration such as `const defaultCode Code = raw`, including one that inherits its type or expression from a preceding specification, is permitted only in the type declaration file. `NewCode("ABC")` is outside the rule because its parameter has type `string`. Comparisons and operations between `Code` values are not detected in the initial version.
+`const raw = "ABC"` のような名前付きの型なし定数も、保護対象の型に代入する場合や渡す場合は対象とする。別のパッケージで宣言され、`pkg.Raw` として参照するものも含む。引数がすべて型なし定数である組み込み関数 `min`、`max`、`real`、`imag`、`complex` の呼び出しは、それ自体が型なし定数であり、`var n Number = min(1, 2)` のような使用も同じく対象とする。`len("ABC")` のように結果が型を持つその他の定数式は、型なし定数ではない。`const defaultCode Code = raw` のような型付き定数の宣言は、先行する定数から型や式を引き継ぐものも含めて、型の宣言ファイルでだけ許可する。`NewCode("ABC")` は、仮引数の型が `string` であるため、ルールの対象外である。`Code` の値どうしの比較と演算は、現在のバージョンでは検出しない。
 
-The count of a shift operation never takes the type of the shifted operand, so `n << 1`, `n >> 2`, `n <<= 1`, and `n >>= 1` are not reported.
+シフト演算のシフト数が、シフトされるオペランドの型を取ることはない。そのため、`n << 1`、`n >> 2`、`n <<= 1`、`n >>= 1` は報告しない。
 
-Besides untyped constants, some non-constant expressions are untyped and take the type of their context, so they are treated in the same way. The result of a comparison is an untyped boolean even when its operands are typed, and a shift of an untyped constant by a non-constant count, such as `1 << u`, is untyped. For a protected `Flag` with a boolean underlying type and a protected `Number` with a numeric one, `var f Flag = int(1) == int(1)`, `var f Flag = x == y`, and `var n Number = 1 << u` are reported as `GOV001`, and `f == (x == y)` and `n + (1 << u)` as `GOV003`. An explicit conversion such as `Flag(x == y)` or `Number(1 << u)` is a construction from a non-protected value, not a conversion from the same type, so it is reported as `GOV001` outside a `factory` of the type. Diagnostics say "untyped constant" or "untyped expression" accordingly.
+型なし定数のほかに、定数ではない式の中にも、型を持たず、文脈から型を得るものがあり、これらも同じように扱う。比較の結果は、オペランドが型を持つ場合でも、型なしの真偽値である。`1 << u` のように、型なし定数を定数ではないシフト数でシフトした結果も、型を持たない。基底型が真偽値の保護対象の型 `Flag` と、基底型が数値の保護対象の型 `Number` について、`var f Flag = int(1) == int(1)`、`var f Flag = x == y`、`var n Number = 1 << u` は `GOV001` として報告し、`f == (x == y)` と `n + (1 << u)` は `GOV003` として報告する。`Flag(x == y)` や `Number(1 << u)` のような明示的な変換は、同じ型からの変換ではなく、保護対象ではない値からの構築である。そのため、その型の `factory` の外では `GOV001` として報告する。診断では、該当するほうに応じて "untyped constant" または "untyped expression" と表記する。
 
-In the initial version, diagnostics for value operations are grouped by meaning, rather than by syntax. Diagnostics concerning the declaration or use of directives form a separate category.
+現在のバージョンでは、値の操作に関する診断を、構文ではなく意味によって分類する。ディレクティブの宣言や使用に関する診断は、別のカテゴリになる。
 
-Rule IDs consist of a category prefix and a three-digit number, and each category is numbered independently, so adding a rule to one category does not shift or interleave with the other. `GOV` identifies rules for operations on protected types, and `GOVD` identifies rules for directives. A number is never reused for a different rule within its category.
+ルール ID は、カテゴリの接頭辞と 3 桁の番号からなる。番号はカテゴリごとに独立しているため、一方のカテゴリにルールを追加しても、もう一方の番号がずれたり、番号が入り混じったりすることはない。`GOV` は保護対象の型に対する操作のルールを、`GOVD` はディレクティブのルールを表す。同じカテゴリの中で、番号を別のルールに再利用することはない。
 
-Each diagnostic is reported with its rule ID as the `Category` of the `analysis.Diagnostic`, and its message starts with the rule ID followed by `: `, as in `GOV001: direct construction of protected type Code; use a //govo:factory function`. The category appears as `"category"` in `-json` output and lets drivers that run the analyzer identify a rule without parsing the message.
+各診断は、ルール ID を `analysis.Diagnostic` の `Category` に設定して報告する。メッセージは、`GOV001: direct construction of protected type Code; use a //govo:factory function` のように、ルール ID とそれに続く `: ` で始まる。カテゴリは `-json` の出力に `"category"` として現れ、アナライザーを実行するドライバーは、メッセージを解析しなくてもカテゴリからルールを識別できる。
 
-| Rule ID | Rule | Scope |
+| ルール ID | ルール | 範囲 |
 | --- | --- | --- |
-| `GOV001` | Invalid construction | Explicit conversions to a protected type, pointer conversions sharing the storage of a protected type outside a `factory` of that type, non-empty composite literals of a protected type, and implicit conversions from unnamed array, slice, or map values outside a `factory` of the type, declarations of protected typed constants in other files, and implicit construction from untyped constants at ordinary use sites |
-| `GOV002` | Extraction of the underlying representation | Explicit conversions from a protected type to another concrete type, pointer conversions sharing the storage of a protected type in a `factory` but outside a `converter` of that type, and implicit conversions of a protected array, slice, or map to an unnamed type, outside a `converter` of the type |
-| `GOV003` | Operations and comparisons with untyped constants | Comparisons, binary operations, compound assignments, `switch` cases, and similar operations in which an untyped constant is treated as a protected type, including scaling outside a `scalar` function of the type |
-| `GOVD001` | Invalid directives | Unknown directives, directives with invalid arguments, directives that cannot be attached to a target, `protect` on a type that cannot be protected, markers that fail their shape check, `scalar` on a non-numeric type or a function that is not a `factory` or `op` of it, and unknown or unsuppressible rule IDs in `ignore` |
-| `GOVD002` | Unused `ignore` directives | `ignore` directives that suppress no diagnostics, and rule IDs listed in an `ignore` directive that suppress no diagnostics |
-| `GOVD003` | Missing `ignore` reasons | `ignore` directives without a reason when reason checking is enabled |
-| `GOVD004` | Redundant directives | `factory`, `converter`, `op`, or `scalar` directives that name a type for a function whose other directives already grant the same permission for it, and `ignore` directives or listed rule IDs that repeat another `ignore` directive for the same target |
+| `GOV001` | 不正な構築 | 保護対象の型への明示的な変換、保護対象の型と記憶領域を共有するポインター変換、保護対象の型の空でない複合リテラル、名前のない配列・スライス・マップ型の値からの暗黙的な変換のうち、その型の `factory` の外で行うもの。他のファイルでの、保護対象の型の型付き定数の宣言。通常の使用箇所での、型なし定数からの暗黙的な構築 |
+| `GOV002` | 内部表現の取り出し | 保護対象の型から別の具象型への明示的な変換、保護対象の型と記憶領域を共有するポインター変換（その型の `factory` の中で行うもの）、保護対象の配列・スライス・マップから名前のない型への暗黙的な変換のうち、その型の `converter` の外で行うもの |
+| `GOV003` | 型なし定数との演算と比較 | 型なし定数が保護対象の型として扱われる、比較、二項演算、複合代入、`switch` の case などの操作。その型の `scalar` 関数の外でのスケーリングを含む |
+| `GOVD001` | 無効なディレクティブ | 未知のディレクティブ、引数が無効なディレクティブ、対象に付けられないディレクティブ、保護できない型に付けた `protect`、形状の検査を通らないマーカー、数値ではない型を指定した `scalar`、指定した型の `factory` でも `op` でもない関数に付けた `scalar`、`ignore` に列挙した未知のルール ID または抑制できないルール ID |
+| `GOVD002` | 未使用の `ignore` ディレクティブ | 診断を 1 つも抑制していない `ignore` ディレクティブと、`ignore` ディレクティブに列挙したルール ID のうち、診断を 1 つも抑制していないもの |
+| `GOVD003` | `ignore` の理由の欠落 | 理由の検査が有効な場合の、理由のない `ignore` ディレクティブ |
+| `GOVD004` | 冗長なディレクティブ | 関数の他のディレクティブがすでに同じ許可を与えている型を指定する `factory`、`converter`、`op`、`scalar` ディレクティブと、同じ対象に対する別の `ignore` ディレクティブと重複する `ignore` ディレクティブまたは列挙したルール ID |
 
-A single conversion expression does not receive overlapping diagnostics. For example, if both types in `OtherCode(code)` are protected, construction of the destination and extraction from the source are evaluated against the `factory` and `converter` markers of the enclosing function. If both violate the rules, only `GOV001` is reported. If only construction violates the rules, `GOV001` is reported; if only extraction violates them, `GOV002` is reported.
+1 つの変換式に対して、重複する診断を報告することはない。たとえば、`OtherCode(code)` の両方の型が保護対象である場合は、変換先の型の構築と変換元の型からの取り出しを、変換を囲む関数の `factory` と `converter` のマーカーに照らして評価する。両方がルールに違反する場合は、`GOV001` だけを報告する。構築だけが違反する場合は `GOV001` を報告し、取り出しだけが違反する場合は `GOV002` を報告する。
 
-Diagnostics for direct or implicit construction and extraction name the marker that would permit the operation, as in `direct construction of protected type Code; use a //govo:factory function` and `implicit extraction from protected type Codes; use a //govo:converter function`. Outside the type declaration file, this means calling such a function; inside it, it means performing the conversion in a function marked for that type. Likewise, scaling by an untyped constant is reported as `untyped constant scales protected type Amount; use a //govo:scalar function`. Other diagnostics for untyped constants and for typed constant declarations outside the type declaration file carry no such hint, because no marker permits them.
+直接または暗黙的な構築と取り出しの診断は、`direct construction of protected type Code; use a //govo:factory function` や `implicit extraction from protected type Codes; use a //govo:converter function` のように、その操作を許可するマーカーを示す。このヒントは、型の宣言ファイルの外では、マーカー付きの関数を呼び出すことを意味し、型の宣言ファイルの中では、その型のマーカーを付けた関数の中で変換を行うことを意味する。同様に、型なし定数によるスケーリングは `untyped constant scales protected type Amount; use a //govo:scalar function` として報告する。型なし定数に関するその他の診断と、型の宣言ファイルの外での型付き定数の宣言に関する診断には、それを許可するマーカーがないため、このようなヒントを付けない。
 
-Operations through an alias of a protected type are evaluated as operations on the original protected type. The same rules apply to protected types declared in another package within the same module. This includes unexported protected types, whose values can reach other packages through exported functions, fields, and aliases.
+保護対象の型のエイリアスを通じた操作は、元の保護対象の型に対する操作として評価する。同じモジュールの別のパッケージで宣言された保護対象の型にも、同じルールを適用する。エクスポートされていない保護対象の型も、エクスポートされた関数、フィールド、エイリアスを通じて値が他のパッケージに渡りうるため、同じ扱いになる。
 
-## Directives
+## ディレクティブ
 
-| Directive | Purpose |
+| ディレクティブ | 目的 |
 | --- | --- |
-| `//govo:protect` | Protects the individual type declaration immediately following it; it does not apply to an entire `type (...)` group |
-| `//govo:factory` | Marks a function that may construct a protected type directly |
-| `//govo:converter` | Marks a function that may extract the underlying representation of a protected type directly |
-| `//govo:op` | Marks an operation inside the trusted boundary that may both construct and extract a protected type directly |
-| `//govo:scalar` | Permits a `factory` or `op` of a protected numeric type to multiply and divide it by untyped constants |
-| `//govo:ignore` | Suppresses diagnostics for specified operations |
+| `//govo:protect` | 直後にある個々の型宣言を保護する。`type (...)` グループ全体には適用されない |
+| `//govo:factory` | 保護対象の型を直接構築できる関数を示す |
+| `//govo:converter` | 保護対象の型の内部表現を直接取り出せる関数を示す |
+| `//govo:op` | 保護対象の型の直接構築と直接取り出しの両方を行える、信頼境界の内側の操作を示す |
+| `//govo:scalar` | 保護対象の数値型の `factory` または `op` に、型なし定数によるその型の乗算と除算を許可する |
+| `//govo:ignore` | 指定した操作の診断を抑制する |
 
-`protect` takes no arguments and attaches to the individual type declaration immediately after it. Within a `type (...)` group, each type to be protected needs its own directive. `factory`, `converter`, `op`, and `scalar` attach to the immediately following function or method declaration, exported or not, and name a protected type declared in the same file. The type name may be omitted if the file declares only one protected type; it is required if the file declares more than one. If the marked declaration is in a different file from the type declaration, `GOVD001` is reported and the directive is ignored. The directives of a function may appear in any order.
+`protect` は引数を取らず、直後にある個々の型宣言に適用される。`type (...)` グループの中では、保護する型ごとにディレクティブが必要になる。`factory`、`converter`、`op`、`scalar` は、エクスポートされているかどうかにかかわらず、直後にある関数またはメソッドの宣言に適用され、同じファイルで宣言された保護対象の型を指定する。ファイルが宣言する保護対象の型が 1 つだけの場合は型名を省略できる。2 つ以上の場合は型名が必要になる。マーカーを付けた宣言が型の宣言と別のファイルにある場合は、`GOVD001` を報告し、そのディレクティブを無視する。1 つの関数に付けるディレクティブの順序は問わない。
 
-When a function or method handles multiple protected types, the standard form lists their names on one line, separated by spaces. Multiple directive lines are also accepted and treated as a set of target types.
+関数またはメソッドが複数の保護対象の型を扱う場合は、1 行に型名を空白区切りで列挙するのが標準の形である。ディレクティブを複数の行に分けることもでき、対象の型の集合として扱う。
 
 ```go
 //govo:factory Code RegionCode
@@ -143,44 +143,44 @@ func NewCodes(s string) (Code, RegionCode, error) { /* ... */ }
 func DescribeCodes(c Code, r RegionCode) string { /* ... */ }
 ```
 
-Each type named in a `factory` directive is checked separately. If none of the function's or method's return values has exactly that protected type, `GOVD001` is reported for the missing type and only that type's marker is ignored; the function does not gain permission to construct that type. A return signature such as `(Code, error)` is valid; `*Code` and `[]Code` do not count as direct returns of `Code`. For a generic protected type, any instance counts: a generic function such as `func NewList[T any](xs []T) List[T]` and a function that returns one instance, such as `func NewInts(xs []int) List[int]`, are both factories of `List`. The directive names the generic type without type arguments, as in `//govo:factory List`.
+`factory` ディレクティブで指定した型は、1 つずつ個別に検査する。関数またはメソッドの戻り値の中にその保護対象の型そのものがない場合は、その型について `GOVD001` を報告し、その型のマーカーだけを無視する。関数は、その型を構築する許可を得ない。`(Code, error)` のような戻り値のシグネチャは有効である。`*Code` と `[]Code` は、`Code` を直接返すものとはみなさない。保護対象の型がジェネリック型の場合は、どのインスタンスでもよい。`func NewList[T any](xs []T) List[T]` のようなジェネリック関数と、`func NewInts(xs []int) List[int]` のように 1 つのインスタンスを返す関数は、どちらも `List` の `factory` になる。ディレクティブでは、`//govo:factory List` のように、型引数を付けずにジェネリック型を指定する。
 
-Each type named in a `converter` directive is also checked separately. The directive is valid when the receiver or an argument has that protected type or a pointer to it, or, for a generic protected type, any instance of it or a pointer to one. Because some APIs write the converted value to a destination passed as an argument, return types are unrestricted. `GOVD001` is reported for a type that fails this check, and only that type's marker is ignored; the function does not gain permission to extract from that type.
+`converter` ディレクティブで指定した型も、1 つずつ個別に検査する。レシーバーまたは引数のいずれかが、その保護対象の型またはその型へのポインターであれば、ディレクティブは有効である。保護対象の型がジェネリック型の場合は、任意のインスタンスまたはインスタンスへのポインターでよい。引数で渡された出力先に変換後の値を書き込む API もあるため、戻り値の型は制限しない。この検査を通らない型については `GOVD001` を報告し、その型のマーカーだけを無視する。関数は、その型から取り出す許可を得ない。
 
-Each type named in an `op` directive must pass both checks: the receiver or an argument has that protected type or a pointer to it, and one of the return values has exactly that type. `GOVD001` is reported for a type that fails either check, and the function gains neither permission for it. A function that only constructs or only extracts should be a `factory` or a `converter`. These checks verify the shape of the API, not the correctness of validation or conversion logic.
+`op` ディレクティブで指定した型は、両方の検査を通らなければならない。つまり、レシーバーまたは引数のいずれかがその保護対象の型またはその型へのポインターであり、かつ戻り値のいずれかがその型そのものでなければならない。どちらかの検査を通らない型については `GOVD001` を報告し、関数はその型についてどちらの許可も得ない。構築だけを行う関数は `factory` に、取り出しだけを行う関数は `converter` にするべきである。これらの検査は API の形状を確認するものであり、検証ロジックや変換ロジックの正しさを確認するものではない。
 
-Each type named in a `scalar` directive must have a numeric underlying type, and the function must be a `factory` or `op` of that type with a valid marker. `GOVD001` is reported for a type that fails either condition, and the function does not gain permission to scale it.
+`scalar` ディレクティブで指定した型は基底型が数値でなければならず、関数には、その型を指定した有効な `factory` または `op` が付いていなければならない。どちらかの条件を満たさない型については `GOVD001` を報告し、関数はその型をスケーリングする許可を得ない。
 
-A function's directives should state each permission once. When a valid `factory`, `converter`, `op`, or `scalar` names a type that the function's directives already name with a valid directive of the same command, including a repetition within one directive such as `//govo:factory Code Code` and a type that an omitted name stands for, `GOVD004` is reported at each later directive for that type. A valid `factory` or `converter` of a type that a valid `op` of the same function names is reported as `GOVD004`, wherever it appears, because the `op` already grants its permission. A `factory` and a `converter` of the same type are not redundant, since each grants a different permission. Only types that pass their checks count, so a marker reported as `GOVD001` for a type neither is reported as redundant nor makes another one redundant. A redundant directive still grants its permission.
+関数のディレクティブでは、それぞれの許可を 1 回だけ示すべきである。有効な `factory`、`converter`、`op`、`scalar` が指定する型を、その関数にある同じ種類の有効なディレクティブがすでに指定している場合は、その型を後から指定する各ディレクティブの位置に `GOVD004` を報告する。`//govo:factory Code Code` のような 1 つのディレクティブの中での繰り返しと、型名の省略によって指定される型も含む。同じ関数の有効な `op` が指定する型に対する有効な `factory` または `converter` は、`op` がすでに同じ許可を与えているため、どの位置にあっても `GOVD004` として報告する。同じ型の `factory` と `converter` は、それぞれ異なる許可を与えるため、冗長ではない。対象とするのは検査を通った型だけである。ある型について `GOVD001` として報告したマーカーは、冗長として報告されることも、別のマーカーを冗長にすることもない。冗長なディレクティブも、引き続き許可を与える。
 
-In every directive, text from the first `//` after `//govo:` is not parsed as arguments, so `//govo:factory Code // needed for compatibility` names only `Code`. Only `ignore` treats that text as its reason; other directives ignore it.
+どのディレクティブでも、`//govo:` の後にある最初の `//` 以降のテキストは引数として解析しない。そのため、`//govo:factory Code // 互換性のために必要` が指定するのは `Code` だけである。`ignore` だけがこのテキストを理由として扱い、他のディレクティブは無視する。
 
-Unknown `govo` directives, extra arguments, and directives that cannot be attached to a target are reported as `GOVD001`, and the invalid directive is ignored. Such diagnostics do not invalidate other valid directives at the same location.
+未知の `govo` ディレクティブ、余分な引数、対象に付けられないディレクティブは `GOVD001` として報告し、無効なディレクティブを無視する。これらの診断によって、同じ位置にある他の有効なディレクティブが無効になることはない。
 
-An `ignore` directive may specify comma-separated rule IDs of either category; omitting them targets all rules. `GOVD002` is determined after suppression, so it cannot be suppressed, and listing it is reported as `GOVD001`, like an unknown rule ID. `GOVD004` for redundant `ignore` directives cannot be suppressed either. Invalid rule IDs are left out of the directive, and a directive that lists no valid rule ID is ignored as a whole: it makes no other `ignore` redundant, and its reason is not checked. A reason uses the same `// reason` form as golangci-lint.
+`ignore` ディレクティブには、どちらのカテゴリのルール ID もカンマ区切りで指定できる。省略した場合は、すべてのルールを対象とする。`GOVD002` は抑制を適用した後に判定するため抑制できず、列挙した場合は、未知のルール ID と同じく `GOVD001` として報告する。冗長な `ignore` ディレクティブに対する `GOVD004` も抑制できない。無効なルール ID はディレクティブから除外する。列挙したルール ID に有効なものが 1 つもないディレクティブは、全体を無視する。その場合、他の `ignore` を冗長にすることはなく、理由も検査しない。理由は、golangci-lint と同じ `// reason` の形式で書く。
 
 ```go
-//govo:ignore GOV001 // Required for compatibility with an external specification
+//govo:ignore GOV001 // 外部仕様との互換性のために必要
 UseCode("ABC")
 
-UseCode("ABC"); _ = code == "ABC" //govo:ignore GOV001,GOV003 // Temporary migration exception
+UseCode("ABC"); _ = code == "ABC" //govo:ignore GOV001,GOV003 // 移行中の一時的な例外
 ```
 
-A standalone comment line applies to the immediately following statement or declaration, even when that statement or declaration spans multiple lines. It also applies to comments between it and that statement or declaration, so an `ignore` placed before other directives in a doc comment covers diagnostics on those directives, such as a marker that names an unknown type or fails its shape check. A directive before the `ignore` is not covered. A trailing comment applies to all operations on its physical line. If multiple operations share that line, all are covered. A standalone comment immediately before an `if`, `for`, `switch`, or `select` applies to operations in its header, such as conditions and initializers, but not to statements inside its block. Before a `case` or `default` clause, it applies only to the clause's expressions or communication, not to the statements after the colon. A label does not change the covered statement: a comment before `L: for ...` applies to the header of that `for`. A standalone comment does not extend into the body of a function literal in the covered statement or declaration either, as in `defer func() { ... }()`. There is no block-wide suppression.
+単独行のコメントは、直後の文または宣言に適用する。その文または宣言が複数行にわたる場合も同じである。コメントとその文または宣言の間にあるコメントにも適用する。そのため、doc コメントの中で他のディレクティブより前に書いた `ignore` は、未知の型を指定したマーカーや形状の検査を通らないマーカーなど、それらのディレクティブに対する診断も対象とする。`ignore` より前にあるディレクティブは対象としない。行末のコメントは、その物理行にあるすべての操作に適用する。その行に複数の操作がある場合は、すべてが対象になる。`if`、`for`、`switch`、`select` の直前にある単独行のコメントは、条件や初期化文などのヘッダーにある操作に適用し、ブロックの中の文には適用しない。`case` 節または `default` 節の前では、節の式または通信操作にだけ適用し、コロンより後の文には適用しない。ラベルによって対象の文が変わることはなく、`L: for ...` の前のコメントは、その `for` のヘッダーに適用する。単独行のコメントの効果は、`defer func() { ... }()` のような、対象の文または宣言の中にある関数リテラルの本体にも及ばない。ブロック全体を抑制する方法はない。
 
-An `ignore` directive, standalone or trailing, never suppresses diagnostics about itself, such as a missing reason or an unknown rule ID. Another `ignore` that covers the directive can suppress them.
+`ignore` ディレクティブは、単独行でも行末でも、理由の欠落や未知のルール ID など、それ自身に関する診断を抑制しない。そのディレクティブを対象とする別の `ignore` であれば、これらの診断を抑制できる。
 
-The following statement or declaration is searched for only in the innermost declaration list, `const`/`var`/`type` group, block, or clause that contains the standalone comment. A standalone comment at the end of a block, or inside an expression such as between the arguments of a multiline call, has no target and is reported as `GOVD001`.
+後続の文または宣言は、単独行のコメントを含む宣言リスト、`const`/`var`/`type` グループ、ブロック、節のうち、最も内側のものの中だけで探索する。ブロックの末尾にある単独行のコメントと、複数行にわたる呼び出しの引数の間など、式の内側にある単独行のコメントには対象がなく、`GOVD001` として報告する。
 
-Diagnostics are located at the syntax that causes them: the destination type name for an explicit conversion, inside any parentheses as in `(Code)(s)` (the `*` for a pointer conversion such as `(*string)(&code)`), the type of a composite literal (or its opening brace when the type is elided), the start of the expression for an implicit conversion of an array, slice, or map value, the declared identifier for a protected typed constant, and the start of the constant expression for implicit conversion from an untyped constant or an operation or comparison involving one, and the `++` or `--` operator for an increment or decrement. If a statement has multiple offending constants, each receives a diagnostic. A standalone comment suppresses diagnostics in the header or expression of the following statement or declaration, but does not extend into the body of an `if` or `for`. A trailing comment suppresses every diagnostic whose cause precedes it on its physical line; this includes the body of a single-line `if` when it is on that line. In a multiline call, a trailing comment on the closing parenthesis line does not suppress diagnostics for arguments on other lines.
+診断の位置は、その原因となる構文の位置である。明示的な変換では変換先の型名の位置とし、`(Code)(s)` のように括弧がある場合は括弧の内側とする。`(*string)(&code)` のようなポインター変換では `*` の位置とする。複合リテラルでは型の位置とし、型を省略した場合は開き波括弧の位置とする。配列・スライス・マップの値の暗黙的な変換では式の先頭、保護対象の型の型付き定数では宣言した識別子の位置とする。型なし定数からの暗黙的な変換と、型なし定数を使う演算や比較では定数式の先頭、インクリメントとデクリメントでは `++` または `--` 演算子の位置とする。1 つの文の中に違反となる定数が複数ある場合は、それぞれについて診断を報告する。単独行のコメントは、後続の文または宣言のヘッダーや式にある診断を抑制するが、`if` や `for` の本体には及ばない。行末のコメントは、その物理行でコメントより前に原因があるすべての診断を抑制する。1 行に書いた `if` の本体がその行にある場合は、本体も含む。複数行にわたる呼び出しで、閉じ括弧の行の末尾に書いたコメントは、別の行にある引数の診断を抑制しない。
 
-An `ignore` directive on its own line is redundant when another one has the same target. Rule IDs listed in a directive take precedence over a directive that targets all rules: a directive that omits rule IDs is reported as `GOVD004` when another directive for the same target lists rule IDs, wherever it appears, and when it follows another directive for the same target that also omits them. A listed rule ID is reported as `GOVD004` when it is listed more than once in one directive, or when an earlier directive for the same target lists it. Directives for the same target that list different rule IDs are not redundant. Ignore directives at the end of a line are compared only within themselves, for rule IDs listed more than once. Like `GOVD002`, these diagnostics are determined from the ignore directives themselves, so they cannot be suppressed; listing `GOVD004` in an `ignore` still suppresses redundant markers. A redundant directive or rule ID still suppresses diagnostics and is not also reported as `GOVD002`.
+単独行の `ignore` ディレクティブは、同じ対象に対する別の単独行の `ignore` ディレクティブがある場合に冗長になる。ディレクティブに列挙したルール ID は、すべてのルールを対象とするディレクティブより優先する。ルール ID を省略したディレクティブは、同じ対象に対する別のディレクティブがルール ID を列挙している場合は、どの位置にあっても `GOVD004` として報告する。同じ対象に対する、同じくルール ID を省略した別のディレクティブより後にある場合も、`GOVD004` として報告する。列挙したルール ID は、1 つのディレクティブに 2 回以上列挙した場合と、同じ対象に対する、それより前のいずれかのディレクティブがすでに列挙している場合に、`GOVD004` として報告する。ただし、同じ対象に対するディレクティブでも、列挙したルール ID が異なる場合は冗長ではない。行末の `ignore` ディレクティブについては、1 つのディレクティブの中で同じルール ID を 2 回以上列挙しているかどうかだけを調べ、他のディレクティブとは比較しない。`GOVD002` と同じく、これらの診断は `ignore` ディレクティブ自体から判定するため、抑制できない。`ignore` に `GOVD004` を列挙した場合、冗長なマーカーに対する診断は抑制できる。冗長なディレクティブやルール ID も引き続き診断を抑制し、`GOVD002` として重ねて報告されることはない。
 
-By default, omitting the reason from an `ignore` directive produces no diagnostic. When `ignore.missing-reason` is set to `error`, a missing reason is reported as `GOVD003`. Only missing reasons are disabled by default; diagnostics for unused `ignore` directives and invalid directives still apply. If rule IDs are listed, usage is checked separately for each ID, and an ID that suppresses no diagnostics is reported as unused (`GOVD002`). If IDs are omitted, the directive is reported as unused only when it suppresses no diagnostics at all.
+デフォルトでは、`ignore` ディレクティブの理由を省略しても診断は報告しない。`ignore.missing-reason` を `error` に設定すると、理由の欠落を `GOVD003` として報告する。デフォルトで無効なのは理由の欠落の診断だけであり、未使用の `ignore` ディレクティブと無効なディレクティブの診断は引き続き適用する。ルール ID を列挙した場合は、ID ごとに個別に使用状況を確認し、診断を 1 つも抑制していない ID を未使用（`GOVD002`）として報告する。ID を省略した場合は、診断を 1 つも抑制していないときにだけ、ディレクティブを未使用として報告する。
 
-## Configuration
+## 設定
 
-The configuration file format is YAML. Configuration is resolved in this order: (1) a file explicitly specified by `-config`, then (2) `.govo.yaml` directly in the tool's current working directory. A relative `-config` path is resolved against that directory. If an explicitly specified file does not exist, this is an error; there is no fallback to `.govo.yaml`. Without `-config`, parent and child directories are not searched, and the defaults apply when `.govo.yaml` is absent. Under `go vet -vettool`, automatic configuration discovery and relative paths are based on each analyzed package's directory. To share one configuration across packages, pass an absolute path to `-config`. Invalid YAML, unknown keys at any level, and invalid values for known keys cause an error; the error names the unknown key and its line. A configuration that uses keys added in a newer govo therefore fails on an older one. The standalone command and `go vet -vettool` use the same discovery order. Within one process, each resolved configuration file is read once, and its result, or its error, is reused for every package; changes to the file during a run are not picked up.
+設定ファイルの形式は YAML である。設定は、（1）`-config` で明示的に指定したファイル、（2）ツールのカレントディレクトリの直下にある `.govo.yaml` の順に解決する。`-config` の相対パスは、このカレントディレクトリを基準に解決する。明示的に指定したファイルが存在しない場合はエラーになり、`.govo.yaml` にフォールバックすることはない。`-config` を指定しない場合、親ディレクトリと子ディレクトリは探索せず、`.govo.yaml` がなければデフォルト値を使う。`go vet -vettool` では、設定ファイルの自動探索と相対パスの解決は、解析する各パッケージのディレクトリを基準にする。1 つの設定を複数のパッケージで共有するには、`-config` に絶対パスを渡す。不正な YAML、任意の階層の未知のキー、既知のキーに対する不正な値は、エラーになる。エラーには、未知のキーとその行を示す。したがって、新しい govo で追加されたキーを使う設定は、古い govo ではエラーになる。単独のコマンドと `go vet -vettool` は、同じ探索順序を使う。1 つのプロセスの中では、解決した設定ファイルをそれぞれ 1 回だけ読み込み、その結果またはエラーをすべてのパッケージで再利用する。実行中にファイルを変更しても反映されない。
 
 ```yaml
 tests: true
@@ -188,24 +188,24 @@ ignore:
   missing-reason: off
 ```
 
-`tests` controls whether `_test.go` files are checked and defaults to `true`. `ignore.missing-reason` accepts `off` or `error` and defaults to `off`. govo has no warning level: every diagnostic, including the `GOVD` rules, is an error. Both the standalone `govo` command and `go vet -vettool` fail if any diagnostic is emitted.
+`tests` は、`_test.go` ファイルを検査するかどうかを制御し、デフォルトは `true` である。`ignore.missing-reason` は `off` または `error` を受け付け、デフォルトは `off` である。govo に警告レベルはなく、`GOVD` のルールを含むすべての診断がエラーである。単独の `govo` コマンドと `go vet -vettool` は、どちらも診断が 1 つでも出力されると失敗する。
 
-## Exclusions and guarantees
+## 対象外と保証範囲
 
-- Go zero values are permitted: `var c Code` and `new(Code)` are not prohibited. Consequently, `govo` does not guarantee that every `Code` has passed validation in `NewCode`.
-- Construction or extraction through type parameters, as when a protected value is passed as a type argument whose constraint permits conversions, and detection by tracing instantiations of generic functions, are outside the initial scope. The ordinary rules still apply to a direct conversion such as `Code(s)` or `List[T](xs)` written inside a generic function. Protected generic types themselves are eligible, as described in Eligible types.
-- Direct writes through libraries or runtime mechanisms such as JSON, databases, and reflection are outside the detection scope.
-- Conversions through `unsafe.Pointer`, as in `(*string)(unsafe.Pointer(&code))`, are outside the detection scope.
-- Types with struct, interface, channel, function, or pointer underlying types are ineligible for protection. Operations between protected values and operations on the elements of protected arrays, slices, and maps are outside the detection scope.
-- Go zero values extend to `make`, `nil`, and empty composite literals of protected array, slice, and map types, which are permitted.
-- Assignments by a `range` clause with `=`, as in `for _, codes = range rawLists`, are not checked for implicit construction or extraction.
+- Go のゼロ値は許可する。`var c Code` と `new(Code)` は禁止しない。そのため `govo` は、すべての `Code` が `NewCode` の検証を通ったことを保証しない。
+- 型パラメーターを通じた構築または取り出し（変換を許可する制約を持つ型引数として保護対象の値を渡す場合など）と、ジェネリック関数のインスタンス化を追跡する検出は、現在のバージョンでは対象外である。ジェネリック関数の中に書いた `Code(s)` や `List[T](xs)` のような直接変換には、通常のルールを引き続き適用する。「保護できる型」で述べたとおり、ジェネリック型自体は保護できる。
+- JSON、データベース、リフレクションなどのライブラリや実行時の仕組みによる直接の書き込みは、検出の対象外である。
+- `(*string)(unsafe.Pointer(&code))` のような、`unsafe.Pointer` を経由する変換は、検出の対象外である。
+- 基底型が構造体、インターフェース、チャネル、関数、ポインターである型は保護できない。保護対象の値どうしの演算と、保護対象の配列・スライス・マップの要素に対する操作は、検出の対象外である。
+- Go のゼロ値には、保護対象の配列・スライス・マップ型の `make`、`nil`、空の複合リテラルも含まれ、これらも許可する。
+- `for _, codes = range rawLists` のような、`=` を使う `range` 節による代入では、暗黙的な構築も取り出しも検査しない。
 
-The initial version of `govo` detects the specified bypasses in ordinary Go code. It does not prevent every construction path involving zero values, type parameters, or runtime mechanisms.
+現在のバージョンの `govo` は、通常の Go コードにある、この仕様で定めた迂回を検出する。ゼロ値、型パラメーター、実行時の仕組みが関わるすべての構築経路を防ぐものではない。
 
-## Adoption and analysis scope
+## 導入と解析範囲
 
-Only types marked with `//govo:protect` are protected. There is no separate baseline feature or feature that inserts `//govo:ignore` directives in bulk.
+保護するのは、`//govo:protect` を付けた型だけである。独立したベースライン機能や、`//govo:ignore` ディレクティブを一括で挿入する機能はない。
 
-Generated Go files, packages under `vendor`, packages from external modules, and the standard library are excluded from analysis. Generated files are identified with `go/ast.IsGenerated`, which recognizes the standard Go `// Code generated ... DO NOT EDIT.` comment before the package clause. A package is treated as vendored when its directory is `vendor/<import path>`, so a main-module package that merely has a directory named `vendor` in its path is still analyzed. A protected type, exported or not, declared in a dependency package within the same module is also recognized as protected at its use sites. A type marked with `//govo:protect` in an external module is not recognized as protected at its use sites.
+Go の生成ファイル、`vendor` の下にあるパッケージ、外部モジュールのパッケージ、標準ライブラリは、解析から除外する。生成ファイルは `go/ast.IsGenerated` で判定する。この関数は、パッケージ節の前にある、Go の標準的な `// Code generated ... DO NOT EDIT.` コメントを認識する。パッケージのディレクトリが `vendor/<import path>` である場合に、ベンダリングされたパッケージとして扱う。そのため、パスの中に `vendor` という名前のディレクトリがあるだけのメインモジュールのパッケージは、引き続き解析する。同じモジュールの依存パッケージで宣言された保護対象の型は、エクスポートされているかどうかにかかわらず、使用箇所でも保護対象として認識する。外部モジュールで `//govo:protect` を付けた型は、使用箇所で保護対象として認識しない。
 
-With `go.work`, multiple modules treated as main modules may be analyzed.
+`go.work` を使う場合は、メインモジュールとして扱われる複数のモジュールを解析することがある。
