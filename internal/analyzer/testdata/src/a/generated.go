@@ -2,3 +2,6 @@
 package a
 
 var _ Code = "BAD"
+
+//govo:protect
+type generatedStruct struct{}

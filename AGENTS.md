@@ -11,17 +11,22 @@ govo は、`//govo:protect` を付けた Go の値オブジェクト（Value Obj
 - `cmd/govo/arg.go`: パッケージの引数がない場合の `./...` の補完、パッケージ引数の検証、vettool プロトコルの判別。
 - `cmd/govo/tag.go`: `-tags` の解釈と、パッケージの読み込みへの適用。
 - `cmd/govo/usage.go`: 解析ドライバーのヘルプを置き換える govo 自身のヘルプ。`arg.go` が受け付けるフラグ、および `README.md` の「CLI の使い方」と一致させる。
-- `internal/analyzer/analyzer.go`: `Analyzer`、パスの状態（`state`）、すべての検査をメソッドとして持つ `checker`、解析対象の選択、診断の報告。このパッケージの declscope の core である。`checker` は `analysis.Pass` に依存させない。コンテキストを変えるときは、`checker` をコピーし、そのコピーを変更する。
+- `internal/analyzer/analyzer.go`: `Analyzer`、解析の流れ（`run`）、パスの状態（`state`）、すべての検査をメソッドとして持つ `checker`、解析対象のパッケージの選択。このパッケージの declscope の core である。`checker` は `analysis.Pass` に依存させない。コンテキストを変えるときは、`checker` をコピーし、そのコピーを変更する。
+- `internal/analyzer/file.go`: ファイルごとの状態（`fileState`）。構文、doc コメントと宣言の対応、診断の対象かどうか、宣言された保護対象の型、`ignore` ディレクティブを持つ。
+- `internal/analyzer/issue.go`: 診断の記録と、`ignore` で抑制されない診断の報告。
+- `internal/analyzer/rule.go`: ルール ID。
 - `internal/analyzer/protect.go`: 保護対象の型の収集と検索、およびパッケージをまたぐオブジェクト fact。
+- `internal/analyzer/directive.go`: `//govo:` ディレクティブの解析と、種類ごとの検証への振り分け。
+- `internal/analyzer/marker.go`: `factory`、`converter`、`op`、`scalar` の検証と、それらが与える許可、および冗長なマーカーの検出。
 - `internal/analyzer/permission.go`: 保護対象の型ごとに、コードに許される直接的な使用（構築、取り出し、スケーリング、型なしの値からの構築）の集合。
-- `internal/analyzer/crossing.go`: 変換が保護対象の型の境界をまたぐ箇所と、そのうち許可のない最初の 1 件の報告（`GOV001` または `GOV002`）。
+- `internal/analyzer/ignore.go`: `ignore` ディレクティブの解析、診断の抑制、および冗長または未使用の `ignore` の報告。
+- `internal/analyzer/ignore_target.go`: 単独行の `ignore` が対象とする文または宣言の特定と、その適用範囲。
 - `internal/analyzer/walk.go`: 構築、変換、演算を見つけ、それぞれの検査に渡す AST の走査。
 - `internal/analyzer/conversion.go`: 明示的な変換と暗黙的な変換（記憶領域を共有する変換を含む）が型の境界をまたぐ箇所の、報告する順での列挙と、保護対象の型に変換される型なしの値の検査。
+- `internal/analyzer/crossing.go`: 変換が保護対象の型の境界をまたぐ箇所と、そのうち許可のない最初の 1 件の報告（`GOV001` または `GOV002`）。
 - `internal/analyzer/operation.go`: 型なし定数との演算と比較（`GOV003`）の検査。スケーリングを含む。
 - `internal/analyzer/untyped.go`: 構文による型なし式の判定。
 - `internal/analyzer/builtin.go`: 組み込み関数の呼び出しの判別。
-- `internal/analyzer/directive.go`: `//govo:` ディレクティブの解析と検証、およびそれらが与える許可。
-- `internal/analyzer/ignore.go`: `ignore` ディレクティブの対象の特定、診断の抑制、および未使用の `ignore` の報告。
 - `internal/analyzer/config.go`: YAML の設定の読み込みと検証。
 - `internal/analyzer/testdata/src/{a,b,c}`: `analysistest` の入力。期待する診断と fact は `// want` で指定する。`c` は `ignore.missing-reason: error` で実行する。
 - `internal/analyzer/{expression,collection,suppression}_test.go`: プロパティテスト。`pgregory.net/rapid` で、コードと、そのコードに対して報告されるべき診断を生成する。順に、各構文位置と型の各宣言方法での型なし式、配列・スライス・マップ型の値、`ignore` ディレクティブの適用範囲を対象とする。構文位置と共通の選択肢は `snippet_test.go` にあり、生成したコードは `harness_test.go` がメモリ上で解析する。
