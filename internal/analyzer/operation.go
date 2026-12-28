@@ -34,10 +34,10 @@ func (c checker) checkBinaryOperation(b *ast.BinaryExpr) {
 	}
 }
 
-// checkOperationOperand checks expr, an operand of an operation with a value of the
-// protected type target. With scaling set, expr multiplies or divides that
-// value, so an untyped constant is a dimensionless scalar rather than a
-// value of the type, which a function with a scalar directive may use.
+// checkOperationOperand checks expr, an operand of an operation with a value
+// of type target. With scaling set, expr multiplies or divides that value, so
+// an untyped constant is a dimensionless scalar rather than a value of the
+// type, which a function with a scalar directive may use.
 //
 //declscope:shared // walk.go checks compound assignments with it
 func (c checker) checkOperationOperand(expr ast.Expr, target types.Type, scaling bool) {
