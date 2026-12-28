@@ -2,12 +2,18 @@ name: pr title
 
 on:
   pull_request:
+    # commitlint is a required check, so each new head commit needs a run of its
+    # own. synchronize covers a push, and reopened covers a push made while the
+    # pull request was closed.
+    #
     # edited also fires for body or base branch changes. The check runs for
     # every edit instead of being skipped so that a skipped run cannot replace
     # a failed result for the same title.
     types:
       - opened
       - edited
+      - reopened
+      - synchronize
 
 permissions:
   contents: read

@@ -105,7 +105,8 @@ declscope は、各ファイルを名前空間として扱う。`.declscope.yaml
 ## CI、コミット、リリース
 
 - `.github/workflows/check.yaml` は、プルリクエストと `main` への push で実行される。`gomod` ジョブが `go mod tidy -diff` を検査し、成功すると次のジョブが実行される。`lint` ジョブは golangci-lint（整形の検査を含む）を、`declscope` ジョブは `declscope shrink ./...`、`declscope ./...` の順に、`test` ジョブは Go 1.27 だけですべてのテスト（統合テストを含む）と `go vet ./...` を実行し、そのテストのカバレッジをアップロードする。続いて `coverage` ジョブが、octocov でカバレッジとテストの実行時間を報告する。octocov は `.octocov.yml` で設定し、`Run tests` という名前のステップの時間を計測する。import または依存関係を変更したときは、`go mod tidy` を実行する。
-- PR のタイトルとコミットの件名は、Conventional Commits に従う（例: `fix(analyzer): 保護対象の型のエイリアスを検査する`）。`.github/workflows/pr-title.yaml` は、プルリクエストのオープン時と編集時に、commitlint で PR のタイトルを検査する。`commitlint.config.js` は `@commitlint/config-conventional` を使う。件名は、`printf '%s\n' 'fix(analyzer): 保護対象の型のエイリアスを検査する' | mise exec -- pnpm exec commitlint` でローカルでも検査できる。
+- `main` へのマージには、`gomod`、`lint`、`test`、`commitlint` のチェックが必須である。ジョブ ID を変更したりジョブに `name` を付けたりするとチェック名が変わり、マージできなくなる。
+- PR のタイトルとコミットの件名は、Conventional Commits に従う（例: `fix(analyzer): 保護対象の型のエイリアスを検査する`）。`.github/workflows/pr-title.yaml` は、プルリクエストのオープン、編集、再オープン、push のたびに、commitlint で PR のタイトルを検査する。`commitlint.config.js` は `@commitlint/config-conventional` を使う。件名は、`printf '%s\n' 'fix(analyzer): 保護対象の型のエイリアスを検査する' | mise exec -- pnpm exec commitlint` でローカルでも検査できる。
 - サードパーティのアクションはすべて、`# vX.Y.Z` のコメントを付けて完全なコミット SHA に固定する。固定した SHA は Renovate が更新する。
 - `actions/checkout` には、後続のステップが Git のリモートを使う場合を除き、`persist-credentials: false` を指定する。
 - キャッシュには `actions/cache` だけを使う。セットアップ用のアクションに組み込まれたキャッシュは無効にし（たとえば、`actions/setup-go` では `cache: false`、`golangci/golangci-lint-action` では `skip-cache: true`）、Go のモジュール、ビルド出力、ツールのキャッシュは、ジョブごとに `actions/cache` で保存する。Go のジョブでは、複合アクション `.github/actions/setup-go` が Go のセットアップとこのキャッシュを行う。ただし、`release.yaml` の `release` ジョブは、成果物をクリーンな状態からビルドするため、`actions/setup-go` を直接使い、キャッシュを復元しない。
