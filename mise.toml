@@ -1,7 +1,7 @@
 [tools]
-node = "26.13.1"
-pnpm = "12.23.0"
-golangci-lint = "2.15.0"
+node = "26.15.1"
+pnpm = "12.31.0"
+golangci-lint = "2.16.0"
 goreleaser = "2.20.7"
 "github:mpyw/declscope" = "0.28.1"
 "github:k1LoW/octocov" = "0.83.5"
