@@ -148,3 +148,16 @@ func compositeBuiltins(codes a.Codes, lists [][]a.Code, ids map[a.ID]int, bytes 
 	dst = append(dst, codes...)
 	_, _ = lists, dst
 }
+
+func listsAndCodes() ([][]a.Code, a.Codes) { return nil, nil }
+
+func idsAndBytes() (map[a.ID]int, [4]byte) { return nil, [4]byte{} }
+
+func rawAndCodes() ([]a.Code, a.Codes) { return nil, nil }
+
+// The values of a multi-valued argument are converted like separate arguments.
+func compositeTupleBuiltins() {
+	_ = append(listsAndCodes()) // want "GOV002: implicit extraction from protected type Codes"
+	delete(idsAndBytes())       // want "GOV001: implicit construction of protected type ID"
+	copy(rawAndCodes())
+}

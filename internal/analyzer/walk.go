@@ -145,14 +145,14 @@ func (c checker) walkCall(call *ast.CallExpr) {
 		return
 	}
 
-	builtin := builtinOf(c.info, call.Fun)
-
-	if len(call.Args) == 1 && builtin == nil {
+	if len(call.Args) == 1 {
 		if tuple, ok := c.info.TypeOf(call.Args[0]).(*types.Tuple); ok {
 			c.checkTupleConversion(call.Args[0], walkedArgTargets(sig, tuple.Len(), false))
 			return
 		}
 	}
+
+	builtin := builtinOf(c.info, call.Fun)
 
 	targets := walkedArgTargets(sig, len(call.Args), call.Ellipsis.IsValid())
 	for i, arg := range call.Args {

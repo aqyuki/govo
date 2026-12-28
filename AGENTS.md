@@ -97,7 +97,7 @@ declscope は、各ファイルを名前空間として扱う。`.declscope.yaml
 ## テストと変更の範囲
 
 - 診断を修正するときは、`analysistest` のフィクスチャを追加し、違反する例と許可する例の両方を検証する。変更がファイルの境界、パッケージの境界、エイリアス、抑制に関わる場合は、それに対応する例を含める。
-- 値が変換される構文位置を追加するときは、`internal/analyzer/snippet_test.go` の `snippetPositions` に追加する。`rapid.SampledFrom` と `rapid.IntRange` は先頭の候補を優先するため、候補の選択には `snippetIndex` または `snippetChoice` を使う。失敗をなくすために、生成する範囲を狭めてはならない。
+- 値が変換される構文位置を追加するときは、`internal/analyzer/snippet_test.go` の `snippetPositions` に追加する。複数の値を返す式の値が変換される位置は、`internal/analyzer/collection_test.go` の `collectionTuplePositions` に追加する。`rapid.SampledFrom` と `rapid.IntRange` は先頭の候補を優先するため、候補の選択には `snippetIndex` または `snippetChoice` を使う。失敗をなくすために、生成する範囲を狭めてはならない。
 - フィクスチャには、意図的な違反と、生成ファイルであることを示すヘッダーが含まれる。通常のプロダクションコードとして修正したり、`// want` コメントを削除したりしない。整形によってコメントの位置が変わった場合も、期待値を検証する。
 - 設定または CLI の動作については、既存のテーブル駆動テストを拡張する。`configPath` またはカレントディレクトリを変更するテストの後始末を維持し、共有状態を扱うテストを安易に並列化しない。
 - 利用者に見える動作を変更したときは、必要に応じて `docs/spec.md` と `README.md` を更新する。無関係なコードと、ユーザーの作業中の変更には手を加えない。
