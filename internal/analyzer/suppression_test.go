@@ -328,3 +328,50 @@ func receive(...any) (_ chan int) { return }
 		t.Fatalf("got diagnostics %q, want %q in\n%s", got, want, source)
 	}
 }
+
+// An ignore directive applies to the lines and statements of its own file,
+// whatever line numbers a //line directive gives them.
+func TestSuppressionLineDirective(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"number beyond the last line", `
+//line other.go:1000
+	_ = Code(s) //govo:ignore
+	//govo:ignore
+	_ = Code(s)
+`, nil},
+		{"number of an earlier line", `
+//line other.go:1
+	_ = Code(s) //govo:ignore
+	//govo:ignore
+	_ = Code(s)
+`, nil},
+		{"two lines with the same number", `
+//line other.go:5
+	_ = Code(s)
+//line other.go:5
+	_ = string(c) //govo:ignore
+`, []string{"5: GOV001"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := `package p
+
+//govo:protect
+type Code string
+
+func f(s string, c Code) {` + tc.body + "}\n"
+
+			var got []string
+			for _, d := range newHarness().analyze(t, "example.com/test/p", map[string]string{"p.go": source}) {
+				got = append(got, fmt.Sprintf("%d: %s", d.line, d.rule))
+			}
+
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got diagnostics %q, want %q in\n%s", got, tc.want, source)
+			}
+		})
+	}
+}

@@ -57,7 +57,7 @@ func (s *state) parseIgnore(file *ast.File, comment *ast.Comment, ids, reason st
 	ignore := &ignoreDirective{
 		pos:         comment.Pos(),
 		end:         comment.End(),
-		line:        s.pass.Fset.Position(comment.Pos()).Line,
+		line:        s.pass.Fset.PositionFor(comment.Pos(), false).Line,
 		trailing:    s.trailingIgnore(file, comment),
 		ignoreRules: rules,
 		used:        make(map[string]bool),
@@ -124,7 +124,7 @@ func (s *state) trailingIgnore(f *ast.File, comment *ast.Comment) bool {
 	}
 
 	tf := s.pass.Fset.File(comment.Pos())
-	start := tf.Offset(tf.LineStart(tf.Line(comment.Pos())))
+	start := tf.Offset(tf.LineStart(tf.PositionFor(comment.Pos(), false).Line))
 
 	end := tf.Offset(comment.Pos())
 	if end > len(src) {
