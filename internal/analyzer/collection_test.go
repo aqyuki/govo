@@ -76,6 +76,13 @@ func (v collectionValue) converted(raw bool) snippet {
 	return v.snippet
 }
 
+// compared returns v where it is compared with others, which converts it to
+// Collection if one of them has that type.
+func (v collectionValue) compared(others ...collectionValue) snippet {
+	protected := slices.ContainsFunc(others, func(other collectionValue) bool { return !other.raw })
+	return v.converted(v.raw && !protected)
+}
+
 // collectionGenerator draws values and statements of kind from t.
 type collectionGenerator struct {
 	t    *rapid.T
@@ -189,15 +196,21 @@ func (g collectionGenerator) tuple(position string) snippet {
 	return newSnippet(append(parts, rest)...)
 }
 
-// comparison draws a comparison, which converts an unnamed operand to the
-// type of a protected one.
 func (g collectionGenerator) comparison() snippet {
 	left, right := g.any(2), g.any(2)
-	if left.raw && right.raw {
-		return newSnippet("_ = ", left.snippet, " == ", right.snippet)
-	}
 
-	return newSnippet("_ = ", left.converted(false), " == ", right.converted(false))
+	return newSnippet("_ = ", left.compared(right), " == ", right.compared(left))
+}
+
+// switchStatement draws a switch statement, which compares its tag with each
+// case value.
+func (g collectionGenerator) switchStatement() snippet {
+	tag, first, second := g.any(2), g.any(2), g.any(2)
+
+	// The parentheses keep a composite literal from starting a block.
+	tag.snippet = newSnippet("(", tag.snippet, ")")
+
+	return newSnippet("switch ", tag.compared(first, second), " { case ", first.compared(tag), ", ", second.compared(tag), ": }")
 }
 
 // A value crosses the boundary of a protected array, slice, or map type only
@@ -219,6 +232,7 @@ func TestCollectionDiagnostics(t *testing.T) {
 			tuplePositions = slices.Concat(tuplePositions, collectionTupleKeyPositions)
 
 			run("comparison", collectionGenerator.comparison)
+			run("switch", collectionGenerator.switchStatement)
 		}
 
 		for _, position := range positions {

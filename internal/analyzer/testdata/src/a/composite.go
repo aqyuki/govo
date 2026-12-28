@@ -24,6 +24,16 @@ func NewCodes(raw []string) Codes {
 //govo:factory ID
 func NewID(raw [4]byte) ID { return raw }
 
+//govo:factory ID
+func (id ID) Or(raw, fallback [4]byte) ID {
+	switch raw {
+	case id:
+		return fallback
+	}
+
+	return raw
+}
+
 //govo:factory Set
 func NewSet(raw map[string]bool) (Set, error) { return Set(raw), nil }
 

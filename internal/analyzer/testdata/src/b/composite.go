@@ -111,6 +111,28 @@ func compositeTupleReturn() ([]a.Code, error) {
 	return codesPair() // want "GOV002: implicit extraction from protected type Codes"
 }
 
+// A switch statement compares its tag with each case value.
+func compositeSwitches(raw [4]byte, id a.ID) {
+	switch id {
+	case raw: // want "GOV001: implicit construction of protected type ID"
+	case a.ID{}:
+	}
+
+	// The tag is one value, however many case values it is compared with.
+	switch raw { // want "GOV001: implicit construction of protected type ID"
+	case [4]byte{}, id:
+	case a.ID{}:
+	}
+
+	switch raw {
+	case [4]byte{}:
+	}
+
+	switch any(raw) {
+	case id:
+	}
+}
+
 // Element operations are outside the rules, except that untyped constants
 // used as a protected element or key type are still reported.
 func compositeElements(codes a.Codes, id a.ID, set a.Set, dst []a.Code, raw []a.Code) {

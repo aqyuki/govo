@@ -119,6 +119,8 @@ func (c checker) checkAssignedConversion(pos token.Pos, source, target types.Typ
 // array, slice, or map type is assignable to a defined type with the same
 // underlying type and vice versa, so it constructs or extracts a protected
 // type without a conversion.
+//
+//declscope:shared // operation.go collects those of a switch tag with it
 func (c checker) assignedConversionCrossings(source, target types.Type) []crossing {
 	// go/types records no type for a blank identifier that is assigned to or
 	// for the guard of a type switch.

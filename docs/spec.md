@@ -67,7 +67,7 @@ func AmountFromYen(yen uint) Amount { return Amount(yen) * 100 }
 
 ### 配列・スライス・マップ型
 
-基底型が配列、スライス、マップである保護対象の型については、Go では変換を書かなくても構築と取り出しができる。`[]Code` のような名前のない型の値は、同じ基底型を持つ定義型に代入でき、その逆もできるからである。`type Codes []Code` が保護対象で、`raw` が `[]Code` の場合、`var c Codes = raw`、`takeCodes(raw)`、および `Codes` を返す関数での `return raw` は暗黙的な構築であり、`var raw []Code = codes`、`takeRaw(codes)`、`[][]Code{codes}` は暗黙的な取り出しである。これらは、対応する明示的な変換と同じく、それぞれ `GOV001` と `GOV002` として報告し、それぞれその型の `factory` と `converter` の中でだけ許可する。複数の値を返す式は、`raw, err = parseCodes()` や `takeBoth(rawPair())` のように、値ごとに検査する。`raw, ok = byName[key]` のような comma-ok 形式の式も含む。`id == raw` のような、保護対象の配列と名前のない型の配列との比較は、名前のない型のオペランドを保護対象の型に変換するため、`GOV001` として報告する。
+基底型が配列、スライス、マップである保護対象の型については、Go では変換を書かなくても構築と取り出しができる。`[]Code` のような名前のない型の値は、同じ基底型を持つ定義型に代入でき、その逆もできるからである。`type Codes []Code` が保護対象で、`raw` が `[]Code` の場合、`var c Codes = raw`、`takeCodes(raw)`、および `Codes` を返す関数での `return raw` は暗黙的な構築であり、`var raw []Code = codes`、`takeRaw(codes)`、`[][]Code{codes}` は暗黙的な取り出しである。これらは、対応する明示的な変換と同じく、それぞれ `GOV001` と `GOV002` として報告し、それぞれその型の `factory` と `converter` の中でだけ許可する。複数の値を返す式は、`raw, err = parseCodes()` や `takeBoth(rawPair())` のように、値ごとに検査する。`raw, ok = byName[key]` のような comma-ok 形式の式も含む。`id == raw` のような、保護対象の配列と名前のない型の配列との比較は、名前のない型のオペランドを保護対象の型に変換するため、`GOV001` として報告する。`switch id { case raw: }` と `switch raw { case id: }` も同じ比較であり、どちらも `raw` を報告する。後者では、比較する `case` の値が複数あっても、`raw` の診断は 1 件だけである。
 
 `Codes{code}`、`ID{1, 2}`、`Set{"a": true}` のような、保護対象の型の空でない複合リテラルは直接構築であり、その型の `factory` の外では `GOV001` として報告する。`[]ID{{1}}` のように型を省略したリテラルも含み、その場合の診断の位置は、そのリテラル自身の開き波括弧になる。`Codes{}` や `Set{}` のような空のリテラルは要素を持たないため、`make(Codes, 0)`、`nil`、ゼロ値と同じく、どのファイルでも許可する。
 
