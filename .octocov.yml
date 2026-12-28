@@ -6,6 +6,9 @@ testExecutionTime:
   steps:
     - Run tests
 
+# The default uploads an HTML page as an artifact for every pull request.
+viewer: none
+
 comment:
   if: is_pull_request
   updatePrevious: true
