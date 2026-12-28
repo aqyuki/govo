@@ -10,7 +10,7 @@ import (
 	"golang.org/x/tools/go/ast/inspector"
 )
 
-// walkedNodes are the node types that walkNode checks.
+// walkedNodes must hold every node type that walkNode has a case for.
 var walkedNodes = []ast.Node{
 	(*ast.FuncLit)(nil),
 	(*ast.CallExpr)(nil),
@@ -25,9 +25,6 @@ var walkedNodes = []ast.Node{
 	(*ast.SwitchStmt)(nil),
 }
 
-// walkFile checks the declarations of the file at file, each with the
-// permission that grants holds for it.
-//
 //declscope:shared // analyzer.go runs it for each file
 func (c checker) walkFile(file inspector.Cursor, grants map[*ast.FuncDecl]permissionGrant) {
 	for decl := range file.Children() {
@@ -43,6 +40,12 @@ func (c checker) walkFile(file inspector.Cursor, grants map[*ast.FuncDecl]permis
 
 func (c checker) walkNode(root inspector.Cursor) {
 	root.Inspect(walkedNodes, func(cursor inspector.Cursor) bool {
+		// A | B in a constraint and M[V] for a generic map type M denote
+		// types, so their operands are not values to check.
+		if expr, ok := cursor.Node().(ast.Expr); ok && c.info.Types[expr].IsType() {
+			return true
+		}
+
 		switch n := cursor.Node().(type) {
 		case *ast.FuncLit:
 			inner := c
@@ -61,8 +64,6 @@ func (c checker) walkNode(root inspector.Cursor) {
 			case token.CONST:
 				c.walkConstDecl(n)
 
-				// The type declaration file may declare protected constants
-				// with explicit conversions, as in const A = Code("A").
 				inner := c
 				inner.inConst = true
 
@@ -80,28 +81,19 @@ func (c checker) walkNode(root inspector.Cursor) {
 			c.checkIncDecOperation(n)
 
 		case *ast.ReturnStmt:
-			var targets []types.Type
-			for result := range c.signature.Results().Variables() {
-				targets = append(targets, result.Type())
-			}
-
-			c.walkAssignedValues(n.Results, targets)
+			c.walkAssignedValues(n.Results, walkedVarTypes(c.signature.Results()))
 
 		case *ast.CompositeLit:
 			c.walkComposite(n)
 
 		case *ast.SendStmt:
-			if t := c.info.TypeOf(n.Chan); t != nil {
-				if ch, ok := t.Underlying().(*types.Chan); ok {
-					c.checkImplicitConversion(n.Value, ch.Elem(), ruleConstruction)
-				}
+			if ch, ok := c.info.TypeOf(n.Chan).Underlying().(*types.Chan); ok {
+				c.checkImplicitConversion(n.Value, ch.Elem(), ruleConstruction)
 			}
 
 		case *ast.IndexExpr:
-			if t := c.info.TypeOf(n.X); t != nil {
-				if m, ok := t.Underlying().(*types.Map); ok {
-					c.checkImplicitConversion(n.Index, m.Key(), ruleConstruction)
-				}
+			if m, ok := c.info.TypeOf(n.X).Underlying().(*types.Map); ok {
+				c.checkImplicitConversion(n.Index, m.Key(), ruleConstruction)
 			}
 
 		case *ast.BinaryExpr:
@@ -146,69 +138,76 @@ func (c checker) walkAssignedValues(values []ast.Expr, targets []types.Type) {
 }
 
 func (c checker) walkCall(call *ast.CallExpr) {
-	if tv, ok := c.info.Types[call.Fun]; ok && tv.IsType() {
-		if len(call.Args) == 1 {
-			c.checkExplicitConversion(call, tv.Type)
+	if tv := c.info.Types[call.Fun]; tv.IsType() {
+		c.checkExplicitConversion(call, tv.Type)
+		return
+	}
+
+	// go/types records no signature for a constant call of a built-in
+	// function, such as min(One, 2). The type that it records for an untyped
+	// argument is the one that the argument takes from the others.
+	if c.info.Types[call].Value != nil {
+		for _, arg := range call.Args {
+			c.checkUntypedConversion(arg, c.info.TypeOf(arg), ruleConstruction)
 		}
 
 		return
 	}
 
-	// For built-in functions such as append, go/types records a signature
-	// specific to the call site, so they need no special handling.
-	sig, ok := c.info.TypeOf(call.Fun).(*types.Signature)
+	// For other calls of built-in functions such as append, it records a
+	// signature specific to the call site.
+	sig, ok := c.info.TypeOf(call.Fun).Underlying().(*types.Signature)
 	if !ok {
+		// Operations through a type parameter are outside the rules.
 		return
 	}
 
-	params := sig.Params()
-	paramType := func(i int, ellipsis bool) types.Type {
-		index := i
-		if sig.Variadic() && i >= params.Len()-1 {
-			index = params.Len() - 1
-		}
-
-		if index < 0 || index >= params.Len() {
-			return nil
-		}
-
-		t := params.At(index).Type()
-		if sig.Variadic() && index == params.Len()-1 && !ellipsis {
-			if sl, ok := t.(*types.Slice); ok {
-				t = sl.Elem()
-			}
-		}
-
-		return t
-	}
-
-	builtin := builtinOf(c.info, call.Fun)
-
-	if len(call.Args) == 1 && builtin == nil {
+	if len(call.Args) == 1 {
 		if tuple, ok := c.info.TypeOf(call.Args[0]).(*types.Tuple); ok {
-			targets := make([]types.Type, tuple.Len())
-			for i := range targets {
-				targets[i] = paramType(i, false)
-			}
-
-			c.checkTupleConversion(call.Args[0], targets)
-
+			c.checkTupleConversion(call.Args[0], walkedArgTargets(sig, tuple.Len(), false))
 			return
 		}
 	}
 
-	for i, arg := range call.Args {
-		t := paramType(i, call.Ellipsis.IsValid())
-		if t == nil {
-			continue
-		}
+	builtin := builtinOf(c.info, call.Fun)
 
+	targets := walkedArgTargets(sig, len(call.Args), call.Ellipsis.IsValid())
+	for i, arg := range call.Args {
 		if builtinCopiesElements(builtin, call, i) {
-			c.checkUntypedConversion(arg, t, ruleConstruction)
+			c.checkUntypedConversion(arg, targets[i], ruleConstruction)
 		} else {
-			c.checkImplicitConversion(arg, t, ruleConstruction)
+			c.checkImplicitConversion(arg, targets[i], ruleConstruction)
 		}
 	}
+}
+
+// walkedArgTargets returns the types that the n values passed to a function
+// with signature sig are assigned to. spread is set if the last one is the
+// variadic slice itself, as in f(s...).
+func walkedArgTargets(sig *types.Signature, n int, spread bool) []types.Type {
+	targets := walkedVarTypes(sig.Params())
+	if !sig.Variadic() || spread {
+		return targets
+	}
+
+	last := len(targets) - 1
+	elem := targets[last].(*types.Slice).Elem()
+
+	targets = targets[:last]
+	for len(targets) < n {
+		targets = append(targets, elem)
+	}
+
+	return targets
+}
+
+func walkedVarTypes(vars *types.Tuple) []types.Type {
+	targets := make([]types.Type, 0, vars.Len())
+	for v := range vars.Variables() {
+		targets = append(targets, v.Type())
+	}
+
+	return targets
 }
 
 func (c checker) walkVarDecl(d *ast.GenDecl) {
@@ -246,9 +245,6 @@ func (c checker) walkConstDecl(d *ast.GenDecl) {
 
 func (c checker) walkComposite(lit *ast.CompositeLit) {
 	t := c.info.TypeOf(lit)
-	if t == nil {
-		return
-	}
 
 	// go/types records *T for a literal whose &T is elided, as in []*T{{...}}.
 	if ptr, ok := t.Underlying().(*types.Pointer); ok {
@@ -272,28 +268,24 @@ func (c checker) walkComposite(lit *ast.CompositeLit) {
 		c.walkElements(lit.Elts, u.Elem())
 	case *types.Map:
 		for _, elt := range lit.Elts {
-			if kv, ok := elt.(*ast.KeyValueExpr); ok {
-				c.checkImplicitConversion(kv.Key, u.Key(), ruleConstruction)
-				c.checkImplicitConversion(kv.Value, u.Elem(), ruleConstruction)
-			}
+			kv := elt.(*ast.KeyValueExpr)
+			c.checkImplicitConversion(kv.Key, u.Key(), ruleConstruction)
+			c.checkImplicitConversion(kv.Value, u.Elem(), ruleConstruction)
 		}
 	case *types.Struct:
 		for i, elt := range lit.Elts {
 			if kv, ok := elt.(*ast.KeyValueExpr); ok {
-				// go/types records struct literal keys as uses of the field.
-				if id, ok := kv.Key.(*ast.Ident); ok {
-					if field, ok := c.info.Uses[id].(*types.Var); ok {
-						c.checkImplicitConversion(kv.Value, field.Type(), ruleConstruction)
-					}
-				}
-			} else if i < u.NumFields() {
+				// go/types records the key as a use of the field.
+				c.checkImplicitConversion(kv.Value, c.info.TypeOf(kv.Key), ruleConstruction)
+			} else {
 				c.checkImplicitConversion(elt, u.Field(i).Type(), ruleConstruction)
 			}
 		}
 	}
 }
 
-// walkElements checks slice or array literal elements, which may be keyed by index.
+// walkElements checks slice or array literal elements, which may be keyed by
+// index.
 func (c checker) walkElements(elts []ast.Expr, elem types.Type) {
 	for _, elt := range elts {
 		if kv, ok := elt.(*ast.KeyValueExpr); ok {

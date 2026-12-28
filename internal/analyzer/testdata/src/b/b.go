@@ -71,6 +71,24 @@ func builtins(c a.Code, m map[a.Code]int) {
 	append(c, "X") // want "GOV001"
 }
 
+type (
+	handler          func(a.Code)
+	handlerAlias     = func(a.Code)
+	handlerOf[T any] func(...T)
+)
+
+// A call converts its arguments whether or not the type of the function has
+// a name.
+func functionValues(h handler, alias handlerAlias, instance handlerOf[a.Code]) {
+	h("X")             // want "GOV001: untyped constant used as protected type Code"
+	alias("X")         // want "GOV001: untyped constant used as protected type Code"
+	instance("X", "Y") // want "GOV001: untyped constant used as protected type Code" "GOV001: untyped constant used as protected type Code"
+	h(a.NewCode("X"))
+}
+
+// Calls through a type parameter are not checked.
+func typeParameter[F ~func(a.Code)](f F) { f("X") }
+
 func constants(c a.Code) {
 	var imported a.Code = a.Raw // want "GOV001"
 	_ = imported
@@ -80,6 +98,11 @@ func constants(c a.Code) {
 	var n a.Number = min(1, 2) // want "GOV001"
 	_ = n
 	_ = n == max(1, 2) // want "GOV003"
+
+	// An untyped constant takes the type of a typed one in the same call.
+	_ = min(a.Local, "Y")      // want "GOV001: untyped constant used as protected type Code"
+	_ = max("Y", "Z", a.Local) // want "GOV001: untyped constant used as protected type Code" "GOV001: untyped constant used as protected type Code"
+	_ = min(a.Local, a.Local)
 
 	var typed a.Code = a.Local
 	_ = typed
@@ -167,6 +190,37 @@ func untypedExpressions(u uint, x, y int, f, g a.Flag, n, m a.Number) {
 	var ok bool = n == m
 	_ = ok
 	_ = f == !g
+}
+
+func numberAndFlag() (a.Number, a.Flag) { return a.First, a.Flag(false) } // want "GOV001: direct construction of protected type Flag"
+
+// The second value of a comma-ok expression is an untyped boolean.
+func commaOK(m map[string]int, ch chan int, v any, flags map[string]a.Flag) {
+	var f a.Flag
+
+	_, f = m["x"]  // want "GOV001: untyped expression used as protected type Flag"
+	_, f = v.(int) // want "GOV001: untyped expression used as protected type Flag"
+	_, f = (<-ch)  // want "GOV001: untyped expression used as protected type Flag"
+
+	select {
+	case _, f = <-ch: // want "GOV001: untyped expression used as protected type Flag"
+	}
+
+	var flag, ok a.Flag = flags["x"] // want "GOV001: untyped expression used as protected type Flag"
+	number, ok := m["x"]             // want "GOV001: untyped expression used as protected type Flag"
+	_, _, _ = flag, number, ok
+
+	var b bool
+	_, b = m["x"]
+	var i any
+	_, i = m["x"]
+	_, found := m["x"]
+	_, _ = m["x"]
+	_, _, _ = b, i, found
+
+	// The values of a call are typed.
+	_, f = numberAndFlag()
+	_ = f
 }
 
 type S struct{ N a.Number }

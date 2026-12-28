@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"slices"
 )
 
 // crossing is a step of a conversion over the boundary of a protected type,
@@ -23,8 +24,8 @@ type crossing struct {
 	needs permission
 }
 
-// crossings returns a crossing that needs needs for each protected type in
-// ts, in order.
+// crossings returns a crossing that requires the permission needs for each
+// protected type in ts, in order.
 //
 //declscope:shared // conversion.go and walk.go build crossings with it
 func (c checker) crossings(needs permission, ts ...types.Type) []crossing {
@@ -45,26 +46,15 @@ func (c checker) crossings(needs permission, ts ...types.Type) []crossing {
 //
 //declscope:shared // conversion.go and walk.go check conversions with it
 func (c checker) checkCrossings(pos token.Pos, kind string, crossings []crossing) {
-	denied, ok := c.deniedCrossing(crossings)
-	if !ok {
+	i := slices.IndexFunc(crossings, func(x crossing) bool { return !c.permission(x.p).includes(x.needs) })
+	if i < 0 {
 		return
 	}
 
+	denied := crossings[i]
 	if denied.needs == permissionConstruct {
 		c.issue(pos, ruleConstruction, fmt.Sprintf("%s construction of protected type %s; use a //govo:%s function", kind, typeString(denied.t), directiveFactory))
 	} else {
 		c.issue(pos, ruleExtraction, fmt.Sprintf("%s extraction from protected type %s; use a //govo:%s function", kind, typeString(denied.t), directiveConverter))
 	}
-}
-
-// deniedCrossing returns the first of crossings that the code being checked
-// has no permission for, if any.
-func (c checker) deniedCrossing(crossings []crossing) (crossing, bool) {
-	for _, x := range crossings {
-		if !c.permission(x.p).includes(x.needs) {
-			return x, true
-		}
-	}
-
-	return crossing{}, false
 }

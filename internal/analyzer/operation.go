@@ -34,10 +34,10 @@ func (c checker) checkBinaryOperation(b *ast.BinaryExpr) {
 	}
 }
 
-// checkOperationOperand checks expr, an operand of an operation with a value of the
-// protected type target. With scaling set, expr multiplies or divides that
-// value, so an untyped constant is a dimensionless scalar rather than a
-// value of the type, which a function with a scalar directive may use.
+// checkOperationOperand checks expr, an operand of an operation with a value
+// of type target. With scaling set, expr multiplies or divides that value, so
+// an untyped constant is a dimensionless scalar rather than a value of the
+// type, which a function with a scalar directive may use.
 //
 //declscope:shared // walk.go checks compound assignments with it
 func (c checker) checkOperationOperand(expr ast.Expr, target types.Type, scaling bool) {
@@ -64,8 +64,10 @@ func (c checker) checkIncDecOperation(stmt *ast.IncDecStmt) {
 	c.issue(stmt.TokPos, ruleOperation, fmt.Sprintf("%s applies an untyped constant to protected type %s", stmt.Tok, typeString(t)))
 }
 
-// checkSwitchOperation checks the case values of a switch on a protected
-// value, which are compared with it.
+// checkSwitchOperation checks the comparisons of the tag of sw with the case
+// values. The case values are converted to the type of a protected tag. Any
+// other tag is converted to the types of the protected case values, and is
+// reported only once.
 //
 //declscope:shared // walk.go checks every expression switch with it
 func (c checker) checkSwitchOperation(sw *ast.SwitchStmt) {
@@ -73,14 +75,20 @@ func (c checker) checkSwitchOperation(sw *ast.SwitchStmt) {
 		return
 	}
 
-	t := c.info.TypeOf(sw.Tag)
-	if c.protects.lookup(t) == nil {
-		return
-	}
+	tag := c.info.TypeOf(sw.Tag)
+	protected := c.protects.lookup(tag) != nil
+
+	var tagCrossings []crossing
 
 	for _, stmt := range sw.Body.List {
 		for _, expr := range stmt.(*ast.CaseClause).List {
-			c.checkImplicitConversion(expr, t, ruleOperation)
+			if protected {
+				c.checkImplicitConversion(expr, tag, ruleOperation)
+			} else {
+				tagCrossings = append(tagCrossings, c.assignedConversionCrossings(tag, c.info.TypeOf(expr))...)
+			}
 		}
 	}
+
+	c.checkCrossings(sw.Tag.Pos(), "implicit", tagCrossings)
 }

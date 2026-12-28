@@ -102,6 +102,8 @@ var snippetPositions = []string{
 	"*new(TYPE) = □",
 	"func(TYPE) {}(□)",
 	"func(int, ...TYPE) {}(0, □, □)",
+	"type named func(TYPE); named(nil)(□)",
+	"type alias = func(int, ...TYPE); alias(nil)(0, □, □)",
 	"go func(TYPE) {}(□)",
 	"defer func(TYPE) {}(□)",
 	"func() TYPE { return □ }()",

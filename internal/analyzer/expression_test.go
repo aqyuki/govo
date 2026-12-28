@@ -59,6 +59,10 @@ func (g expressionGenerator) operator(operators ...string) string {
 	return " " + snippetChoice(g.t, "operator", operators) + " "
 }
 
+func (g expressionGenerator) minMax() string {
+	return snippetChoice(g.t, "function", []string{"min", "max"})
+}
+
 // untypedConstant draws an integer constant. The operators and the depth keep
 // it small, so that it never overflows.
 func (g expressionGenerator) untypedConstant(depth int) expression {
@@ -82,7 +86,7 @@ func (g expressionGenerator) untypedConstant(depth int) expression {
 		},
 		func() expression { return untypedExpression(true, "(", inner(), " << 2)") },
 		func() expression {
-			return untypedExpression(true, snippetChoice(g.t, "function", []string{"min", "max"}), "(", inner(), ", ", inner(), ")")
+			return untypedExpression(true, g.minMax(), "(", inner(), ", ", inner(), ")")
 		},
 	)
 }
@@ -150,10 +154,17 @@ func (g expressionGenerator) typedNumber(depth int) expression {
 		// A shift count never takes the type of the shifted operand.
 		func() expression { return expressionOf("(", inner(), g.operator("<<", ">>"), "2)") },
 		func() expression { return expressionOf("(", inner(), g.operator("<<", ">>"), "shift)") },
-		// The variable n is an argument because govo misses the untyped
-		// constants in a call whose arguments are all constant.
-		func() expression { return expressionOf("min(n, ", number().converted("GOV001"), ")") },
+		func() expression {
+			return expressionOf(g.minMax(), "(", inner(), ", ", number().converted("GOV001"), ")")
+		},
+		func() expression {
+			return expressionOf(g.minMax(), "(", number().converted("GOV001"), ", ", inner(), ")")
+		},
 		func() expression { return expressionOf(newSnippet("Number(raw)").reported("GOV001", "factory")) },
+		// With a constant of type Number, a call of min or max can be constant.
+		func() expression {
+			return expressionOf(newSnippet("Number(", g.untypedConstant(depth-1).snippet, ")").reported("GOV001", "factory"))
+		},
 		func() expression {
 			return expressionOf(newSnippet("Number(", g.untypedNumber(depth-1).snippet, ")").reported("GOV001", "factory"))
 		},
@@ -238,33 +249,68 @@ func (g expressionGenerator) typedFlag(depth int) expression {
 	)
 }
 
+// commaOK draws a comma-ok expression, whose first value has the type Flag and
+// whose second value is an untyped boolean.
+func (g expressionGenerator) commaOK(depth int) expression {
+	receive := func() expression { return untypedExpression(false, "<-received") }
+	if depth == 0 {
+		return receive()
+	}
+
+	return g.choose("comma-ok expression",
+		receive,
+		func() expression {
+			return untypedExpression(false, "flags[", g.number(depth-1).converted("GOV001"), "]")
+		},
+		func() expression { return untypedExpression(false, "any(", g.flag(depth-1).snippet, ").(Flag)") },
+		func() expression { return untypedExpression(false, "(", g.commaOK(depth-1).snippet, ")") },
+	)
+}
+
 // expressionPosition is a statement that converts each value it holds to the
 // protected type typeName.
 type expressionPosition struct {
 	code     string
 	typeName string
+	// value draws a value of the statement.
+	value func(g expressionGenerator, depth int) expression
 	// rule is the one that an untyped value there violates.
 	rule string
 	// scaling is set if the value is a multiplier.
 	scaling bool
 }
 
+// expressionCommaOKPositions are statements that convert the second value of a
+// comma-ok expression to a type.
+var expressionCommaOKPositions = []string{
+	"var _, _ TYPE = □",
+	"_, *new(TYPE) = □",
+	"var ok TYPE; v, ok := □; _, _ = v, ok",
+	"if _, *new(TYPE) = □; true {}",
+}
+
 func expressionPositions() []expressionPosition {
+	number, flag, commaOK := expressionGenerator.number, expressionGenerator.flag, expressionGenerator.commaOK
+
 	var positions []expressionPosition
 
 	for _, code := range slices.Concat(snippetPositions, snippetKeyPositions) {
-		positions = append(positions, expressionPosition{code: code, typeName: "Number", rule: "GOV001"})
+		positions = append(positions, expressionPosition{code: code, typeName: "Number", value: number, rule: "GOV001"})
 	}
 
 	for _, code := range snippetPositions {
-		positions = append(positions, expressionPosition{code: code, typeName: "Flag", rule: "GOV001"})
+		positions = append(positions, expressionPosition{code: code, typeName: "Flag", value: flag, rule: "GOV001"})
+	}
+
+	for _, code := range expressionCommaOKPositions {
+		positions = append(positions, expressionPosition{code: code, typeName: "Flag", value: commaOK, rule: "GOV001"})
 	}
 
 	for _, code := range []string{"n += □", "n -= □", "n &= □", "_ = n == □", "switch n { case □: }"} {
-		positions = append(positions, expressionPosition{code: code, typeName: "Number", rule: "GOV003"})
+		positions = append(positions, expressionPosition{code: code, typeName: "Number", value: number, rule: "GOV003"})
 	}
 
-	return append(positions, expressionPosition{code: "n *= □", typeName: "Number", rule: "GOV003", scaling: true})
+	return append(positions, expressionPosition{code: "n *= □", typeName: "Number", value: number, rule: "GOV003", scaling: true})
 }
 
 // statement draws the values in position.
@@ -272,16 +318,12 @@ func (g expressionGenerator) statement(position expressionPosition) snippet {
 	const depth = 3
 
 	return fillSnippet(position.code, position.typeName, func() snippet {
-		value := g.number
-		if position.typeName == "Flag" {
-			value = g.flag
-		}
-
+		value := position.value(g, depth)
 		if position.scaling {
-			return value(depth).operand(true)
+			return value.operand(true)
 		}
 
-		return value(depth).converted(position.rule)
+		return value.converted(position.rule)
 	})
 }
 
@@ -338,6 +380,8 @@ var (
 	pointer = &n
 	numbers []Number
 	first = numbers[0]
+	flags map[Number]Flag
+	received chan Flag
 )
 `
 

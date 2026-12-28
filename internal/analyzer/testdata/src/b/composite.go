@@ -18,6 +18,8 @@ func codesPair() (a.Codes, error) {
 	return nil, nil
 }
 
+type bothHandler func(a.Codes, error)
+
 func compositeConstruction(raw []a.Code, bytes [4]byte, m map[string]bool) a.Codes {
 	_ = a.Codes{a.NewCode("X")}            // want "GOV001: direct construction of protected type Codes"
 	_ = &a.Set{"x": true}                  // want "GOV001: direct construction of protected type Set"
@@ -52,7 +54,8 @@ func compositeConstruction(raw []a.Code, bytes [4]byte, m map[string]bool) a.Cod
 	var err error
 	codes, err = rawPair() // want "GOV001: implicit construction of protected type Codes"
 	_ = err
-	takeBoth(rawPair()) // want "GOV001: implicit construction of protected type Codes"
+	takeBoth(rawPair())              // want "GOV001: implicit construction of protected type Codes"
+	bothHandler(takeBoth)(rawPair()) // want "GOV001: implicit construction of protected type Codes"
 
 	_ = codes
 
@@ -87,6 +90,10 @@ func compositeExtraction(codes a.Codes, id a.ID, set a.Set) ([]a.Code, error) {
 	raw, ok = byName["x"] // want "GOV002: implicit extraction from protected type Codes"
 	_ = ok
 
+	var flag a.Flag
+	raw, flag = byName["x"] // want "GOV002: implicit extraction from protected type Codes" "GOV001: untyped expression used as protected type Flag"
+	_ = flag
+
 	//govo:ignore GOV002 // approved extraction
 	raw = codes
 
@@ -102,6 +109,28 @@ func compositeExtraction(codes a.Codes, id a.ID, set a.Set) ([]a.Code, error) {
 
 func compositeTupleReturn() ([]a.Code, error) {
 	return codesPair() // want "GOV002: implicit extraction from protected type Codes"
+}
+
+// A switch statement compares its tag with each case value.
+func compositeSwitches(raw [4]byte, id a.ID) {
+	switch id {
+	case raw: // want "GOV001: implicit construction of protected type ID"
+	case a.ID{}:
+	}
+
+	// The tag is one value, however many case values it is compared with.
+	switch raw { // want "GOV001: implicit construction of protected type ID"
+	case [4]byte{}, id:
+	case a.ID{}:
+	}
+
+	switch raw {
+	case [4]byte{}:
+	}
+
+	switch any(raw) {
+	case id:
+	}
 }
 
 // Element operations are outside the rules, except that untyped constants
@@ -144,4 +173,17 @@ func compositeBuiltins(codes a.Codes, lists [][]a.Code, ids map[a.ID]int, bytes 
 	copy(dst, codes)
 	dst = append(dst, codes...)
 	_, _ = lists, dst
+}
+
+func listsAndCodes() ([][]a.Code, a.Codes) { return nil, nil }
+
+func idsAndBytes() (map[a.ID]int, [4]byte) { return nil, [4]byte{} }
+
+func rawAndCodes() ([]a.Code, a.Codes) { return nil, nil }
+
+// The values of a multi-valued argument are converted like separate arguments.
+func compositeTupleBuiltins() {
+	_ = append(listsAndCodes()) // want "GOV002: implicit extraction from protected type Codes"
+	delete(idsAndBytes())       // want "GOV001: implicit construction of protected type ID"
+	copy(rawAndCodes())
 }

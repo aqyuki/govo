@@ -29,7 +29,7 @@ var collectionKinds = []collectionKind{
 		raw:     "[]int",
 		literal: "{1, 2}",
 		elements: []string{
-			"_ = □[0]", "□[0] = 1", "_ = len(□)", "_ = cap(□)", "clear(□)", "copy(□, □)",
+			"_ = □[0]", "□[0] = 1", "_ = len(□)", "_ = cap(□)", "clear(□)", "copy(□, □)", "copy(both(□, □))",
 			"_ = append(□, □...)", "for range □ {}", "for _, v := range □ { _ = v }",
 		},
 		derived: []string{"(□)", "□[1:]", "append(□, 1)", "append(□, □...)"},
@@ -74,6 +74,13 @@ func (v collectionValue) converted(raw bool) snippet {
 	}
 
 	return v.snippet
+}
+
+// compared returns v where it is compared with others, which converts it to
+// Collection if one of them has that type.
+func (v collectionValue) compared(others ...collectionValue) snippet {
+	protected := slices.ContainsFunc(others, func(other collectionValue) bool { return !other.raw })
+	return v.converted(v.raw && !protected)
 }
 
 // collectionGenerator draws values and statements of kind from t.
@@ -152,15 +159,58 @@ func (g collectionGenerator) conversion(position string) snippet {
 	return fillSnippet(position, g.typeName(raw), func() snippet { return g.any(2).converted(raw) })
 }
 
-// comparison draws a comparison, which converts an unnamed operand to the
-// type of a protected one.
+// collectionTuplePositions are statements that convert the values of a
+// multi-valued expression, the call of both, to a type.
+var collectionTuplePositions = []string{
+	"var _, _ TYPE = both(□, □)",
+	"var v, w TYPE; v, w = both(□, □); _, _ = v, w",
+	"func(TYPE, TYPE) {}(both(□, □))",
+	"func(...TYPE) {}(both(□, □))",
+	"type named func(TYPE, TYPE); named(nil)(both(□, □))",
+	"func() (_, _ TYPE) { return both(□, □) }()",
+	"_ = append(both([]TYPE(nil), □))",
+}
+
+// collectionTupleKeyPositions are the positions that need a comparable type.
+var collectionTupleKeyPositions = []string{
+	"delete(both(map[TYPE]bool(nil), □))",
+}
+
+// tuple draws the values in position, which converts them to one of the two
+// types. Those that cross the boundary are reported at the start of the
+// multi-valued expression.
+func (g collectionGenerator) tuple(position string) snippet {
+	raw := rapid.Bool().Draw(g.t, "to raw")
+	name := g.typeName(raw)
+
+	start := strings.Index(position, "both(")
+	parts := []any{fillSnippet(position[:start], name, nil)}
+
+	rest := fillSnippet(position[start:], name, func() snippet {
+		v := g.any(2)
+		parts = append(parts, collectionValue{raw: v.raw}.converted(raw))
+
+		return v.snippet
+	})
+
+	return newSnippet(append(parts, rest)...)
+}
+
 func (g collectionGenerator) comparison() snippet {
 	left, right := g.any(2), g.any(2)
-	if left.raw && right.raw {
-		return newSnippet("_ = ", left.snippet, " == ", right.snippet)
-	}
 
-	return newSnippet("_ = ", left.converted(false), " == ", right.converted(false))
+	return newSnippet("_ = ", left.compared(right), " == ", right.compared(left))
+}
+
+// switchStatement draws a switch statement, which compares its tag with each
+// case value.
+func (g collectionGenerator) switchStatement() snippet {
+	tag, first, second := g.any(2), g.any(2), g.any(2)
+
+	// The parentheses keep a composite literal from starting a block.
+	tag.snippet = newSnippet("(", tag.snippet, ")")
+
+	return newSnippet("switch ", tag.compared(first, second), " { case ", first.compared(tag), ", ", second.compared(tag), ": }")
 }
 
 // A value crosses the boundary of a protected array, slice, or map type only
@@ -176,15 +226,21 @@ func TestCollectionDiagnostics(t *testing.T) {
 			})
 		}
 
-		positions := snippetPositions
+		positions, tuplePositions := snippetPositions, collectionTuplePositions
 		if kind.keyed {
 			positions = slices.Concat(positions, snippetKeyPositions)
+			tuplePositions = slices.Concat(tuplePositions, collectionTupleKeyPositions)
 
 			run("comparison", collectionGenerator.comparison)
+			run("switch", collectionGenerator.switchStatement)
 		}
 
 		for _, position := range positions {
 			run(position, func(g collectionGenerator) snippet { return g.conversion(position) })
+		}
+
+		for _, position := range tuplePositions {
+			run(position, func(g collectionGenerator) snippet { return g.tuple(position) })
 		}
 
 		for _, statement := range kind.elements {
@@ -215,6 +271,8 @@ var (
 func protectedFunc() (_ Collection) { return }
 
 func rawFunc() (_ RAW) { return }
+
+func both[A, B any](a A, b B) (A, B) { return a, b }
 `, "RAW", g.kind.raw)
 
 	checkSnippet(g.t, newHarness(), code, declarations, granted[marker])

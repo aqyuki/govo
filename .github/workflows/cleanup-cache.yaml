@@ -1,24 +1,41 @@
 name: cleanup cache
 
 on:
-  # pull_request_target is required so that pull requests from forks also get a
-  # token that can delete caches. This workflow does not check out or run any
-  # code from the pull request.
-  pull_request_target:
+  pull_request:
     types:
       - closed
+  # The token of a pull request from a fork cannot delete caches. The one of
+  # pull_request_target can, but GitHub blocks that event on public repositories
+  # by default, so the daily run deletes the caches of those pull requests.
+  schedule:
+    - cron: "30 18 * * *"
 
 permissions: {}
 
+# Every run deletes the caches of all closed pull requests, and a run fails when
+# another one deletes a cache first.
+concurrency:
+  group: ${{ github.workflow }}
+
 jobs:
   cleanup:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       actions: write
+      pull-requests: read
     steps:
-      - name: Delete caches created by the pull request
+      - name: Delete caches of closed pull requests
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: gh cache delete --all --ref "refs/pull/$PR_NUMBER/merge" --succeed-on-no-caches
+        run: |
+          numbers="$(gh cache list --limit 1000 --json ref \
+            --jq '[.[].ref | capture("^refs/pull/(?<number>[0-9]+)/merge$").number] | unique[]')"
+
+          for number in $numbers; do
+            state="$(gh api "repos/$GH_REPO/pulls/$number" --jq .state)"
+            if [[ "$state" == "closed" ]]; then
+              gh cache delete --all --ref "refs/pull/$number/merge" --succeed-on-no-caches
+            fi
+          done
