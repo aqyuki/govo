@@ -40,6 +40,12 @@ func (c checker) walkFile(file inspector.Cursor, grants map[*ast.FuncDecl]permis
 
 func (c checker) walkNode(root inspector.Cursor) {
 	root.Inspect(walkedNodes, func(cursor inspector.Cursor) bool {
+		// A | B in a constraint and M[V] for a generic map type M denote
+		// types, so their operands are not values to check.
+		if expr, ok := cursor.Node().(ast.Expr); ok && c.info.Types[expr].IsType() {
+			return true
+		}
+
 		switch n := cursor.Node().(type) {
 		case *ast.FuncLit:
 			inner := c
