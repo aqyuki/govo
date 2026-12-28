@@ -137,8 +137,19 @@ func (c checker) walkCall(call *ast.CallExpr) {
 		return
 	}
 
-	// For built-in functions such as append, go/types records a signature
-	// specific to the call site.
+	// go/types records no signature for a constant call of a built-in
+	// function, such as min(One, 2). The type that it records for an untyped
+	// argument is the one that the argument takes from the others.
+	if c.info.Types[call].Value != nil {
+		for _, arg := range call.Args {
+			c.checkUntypedConversion(arg, c.info.TypeOf(arg), ruleConstruction)
+		}
+
+		return
+	}
+
+	// For other calls of built-in functions such as append, it records a
+	// signature specific to the call site.
 	sig, ok := c.info.TypeOf(call.Fun).Underlying().(*types.Signature)
 	if !ok {
 		// Operations through a type parameter are outside the rules.

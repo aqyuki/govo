@@ -59,6 +59,10 @@ func (g expressionGenerator) operator(operators ...string) string {
 	return " " + snippetChoice(g.t, "operator", operators) + " "
 }
 
+func (g expressionGenerator) minMax() string {
+	return snippetChoice(g.t, "function", []string{"min", "max"})
+}
+
 // untypedConstant draws an integer constant. The operators and the depth keep
 // it small, so that it never overflows.
 func (g expressionGenerator) untypedConstant(depth int) expression {
@@ -82,7 +86,7 @@ func (g expressionGenerator) untypedConstant(depth int) expression {
 		},
 		func() expression { return untypedExpression(true, "(", inner(), " << 2)") },
 		func() expression {
-			return untypedExpression(true, snippetChoice(g.t, "function", []string{"min", "max"}), "(", inner(), ", ", inner(), ")")
+			return untypedExpression(true, g.minMax(), "(", inner(), ", ", inner(), ")")
 		},
 	)
 }
@@ -150,10 +154,17 @@ func (g expressionGenerator) typedNumber(depth int) expression {
 		// A shift count never takes the type of the shifted operand.
 		func() expression { return expressionOf("(", inner(), g.operator("<<", ">>"), "2)") },
 		func() expression { return expressionOf("(", inner(), g.operator("<<", ">>"), "shift)") },
-		// The variable n is an argument because govo misses the untyped
-		// constants in a call whose arguments are all constant.
-		func() expression { return expressionOf("min(n, ", number().converted("GOV001"), ")") },
+		func() expression {
+			return expressionOf(g.minMax(), "(", inner(), ", ", number().converted("GOV001"), ")")
+		},
+		func() expression {
+			return expressionOf(g.minMax(), "(", number().converted("GOV001"), ", ", inner(), ")")
+		},
 		func() expression { return expressionOf(newSnippet("Number(raw)").reported("GOV001", "factory")) },
+		// With a constant of type Number, a call of min or max can be constant.
+		func() expression {
+			return expressionOf(newSnippet("Number(", g.untypedConstant(depth-1).snippet, ")").reported("GOV001", "factory"))
+		},
 		func() expression {
 			return expressionOf(newSnippet("Number(", g.untypedNumber(depth-1).snippet, ")").reported("GOV001", "factory"))
 		},

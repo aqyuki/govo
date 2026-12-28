@@ -99,6 +99,11 @@ func constants(c a.Code) {
 	_ = n
 	_ = n == max(1, 2) // want "GOV003"
 
+	// An untyped constant takes the type of a typed one in the same call.
+	_ = min(a.Local, "Y")      // want "GOV001: untyped constant used as protected type Code"
+	_ = max("Y", "Z", a.Local) // want "GOV001: untyped constant used as protected type Code" "GOV001: untyped constant used as protected type Code"
+	_ = min(a.Local, a.Local)
+
 	var typed a.Code = a.Local
 	_ = typed
 
