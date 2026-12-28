@@ -18,6 +18,8 @@ func codesPair() (a.Codes, error) {
 	return nil, nil
 }
 
+type bothHandler func(a.Codes, error)
+
 func compositeConstruction(raw []a.Code, bytes [4]byte, m map[string]bool) a.Codes {
 	_ = a.Codes{a.NewCode("X")}            // want "GOV001: direct construction of protected type Codes"
 	_ = &a.Set{"x": true}                  // want "GOV001: direct construction of protected type Set"
@@ -52,7 +54,8 @@ func compositeConstruction(raw []a.Code, bytes [4]byte, m map[string]bool) a.Cod
 	var err error
 	codes, err = rawPair() // want "GOV001: implicit construction of protected type Codes"
 	_ = err
-	takeBoth(rawPair()) // want "GOV001: implicit construction of protected type Codes"
+	takeBoth(rawPair())              // want "GOV001: implicit construction of protected type Codes"
+	bothHandler(takeBoth)(rawPair()) // want "GOV001: implicit construction of protected type Codes"
 
 	_ = codes
 

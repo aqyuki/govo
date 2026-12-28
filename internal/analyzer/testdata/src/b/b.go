@@ -71,6 +71,24 @@ func builtins(c a.Code, m map[a.Code]int) {
 	append(c, "X") // want "GOV001"
 }
 
+type (
+	handler          func(a.Code)
+	handlerAlias     = func(a.Code)
+	handlerOf[T any] func(...T)
+)
+
+// A call converts its arguments whether or not the type of the function has
+// a name.
+func functionValues(h handler, alias handlerAlias, instance handlerOf[a.Code]) {
+	h("X")             // want "GOV001: untyped constant used as protected type Code"
+	alias("X")         // want "GOV001: untyped constant used as protected type Code"
+	instance("X", "Y") // want "GOV001: untyped constant used as protected type Code" "GOV001: untyped constant used as protected type Code"
+	h(a.NewCode("X"))
+}
+
+// Calls through a type parameter are not checked.
+func typeParameter[F ~func(a.Code)](f F) { f("X") }
+
 func constants(c a.Code) {
 	var imported a.Code = a.Raw // want "GOV001"
 	_ = imported

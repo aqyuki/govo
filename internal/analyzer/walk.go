@@ -139,8 +139,9 @@ func (c checker) walkCall(call *ast.CallExpr) {
 
 	// For built-in functions such as append, go/types records a signature
 	// specific to the call site.
-	sig, ok := c.info.TypeOf(call.Fun).(*types.Signature)
+	sig, ok := c.info.TypeOf(call.Fun).Underlying().(*types.Signature)
 	if !ok {
+		// Operations through a type parameter are outside the rules.
 		return
 	}
 
